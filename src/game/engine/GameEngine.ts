@@ -1,0 +1,1527 @@
+import { SoundEngine } from '../audio';
+import { COURTS, ROSTER } from '../roster';
+import {
+  addGamebreakerFill,
+  applyScoreChange,
+  checkWinner,
+  computeScoreDelta,
+  computeShotMakeChance,
+  computeTrickAward,
+  isThreePointer,
+} from '../rules';
+import {
+  CourtProjection,
+  HalftonePatterns,
+  VH,
+  VW,
+  createHalftonePatterns,
+  drawComicBall,
+} from '../render/comicStyle';
+import { drawCourtBackground, drawHoopBack, drawHoopFront } from '../render/CourtRenderer';
+import { EffectsRenderer } from '../render/EffectsRenderer';
+import { drawPlayer } from '../render/PlayerRenderer';
+import {
+  BallState,
+  CalloutEvent,
+  CourtId,
+  Difficulty,
+  DunkStyle,
+  GameMode,
+  GamePhase,
+  GameSnapshot,
+  GRAVITY,
+  HALF_LENGTH,
+  HALF_WIDTH,
+  HOOP_X,
+  HoopVisualState,
+  MatchStats,
+  PlayerState,
+  RIM_Y,
+  ShotMeterHUD,
+  TrickType,
+} from '../types';
+import { computeAIDecision } from './AIController';
+import {
+  createBallState,
+  launchPass,
+  launchShot,
+  setBallLoose,
+  updateBall,
+} from './BallPhysics';
+import { InputManager } from './InputManager';
+
+const TRICK_NAMES: Record<TrickType, { label: string; pts: number }> = {
+  crossover: { label: 'CROSSOVER', pts: 2000 },
+  behindBack: { label: 'BEHIND THE BACK', pts: 2600 },
+  spin: { label: 'SPIN CYCLE', pts: 3000 },
+  shamgod: { label: 'SHAMGOD', pts: 3800 },
+  slipSlide: { label: 'SLIP-N-SLIDE', pts: 4200 },
+  heezay: { label: 'OFF THE HEEZAY!', pts: 6500 },
+};
+
+const TRICK_LIST: TrickType[] = [
+  'crossover',
+  'behindBack',
+  'spin',
+  'shamgod',
+  'slipSlide',
+  'heezay',
+];
+
+const DUNK_STYLES: DunkStyle[] = [
+  'tomahawk',
+  'spin360',
+  'windmill',
+  'betweenLegs',
+  'selfOop',
+];
+
+function createEmptyStats(): MatchStats {
+  return {
+    dunks: [0, 0],
+    ankleBreakers: [0, 0],
+    blocks: [0, 0],
+    steals: [0, 0],
+    twos: [0, 0],
+    gamebreakers: [0, 0],
+    maxTrickChain: 0,
+    totalTrickPoints: 0,
+  };
+}
+
+function createHoopState(): HoopVisualState {
+  return { rimFlex: 0, rimVel: 0, netWave: 0, netDir: 1, backboardShake: 0 };
+}
+
+export class GameEngine {
+  private canvas: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D;
+  private ht: HalftonePatterns;
+  private proj = new CourtProjection();
+  private effects = new EffectsRenderer();
+  private input = new InputManager();
+  private sound = new SoundEngine();
+
+  private phase: GamePhase = 'TITLE';
+  private courtId: CourtId = 'rucker';
+  private difficulty: Difficulty = 'street';
+  private gameMode: GameMode = 'street21';
+  private showControls = true;
+
+  private players: PlayerState[] = [];
+  private ball: BallState = createBallState();
+  private leftHoop = createHoopState();
+  private rightHoop = createHoopState();
+
+  private scores: [number, number] = [0, 0];
+  private possession: 0 | 1 = 0;
+  private gbMeter: [number, number] = [0, 0];
+  private gbActiveTeam: -1 | 0 | 1 = -1;
+  private gbActiveLevel: 0 | 1 | 2 = 0;
+  private gbTimer = 0;
+
+  private pendingTrickPoints = 0;
+  private trickMultiplier = 1;
+  private trickComboLabel = '';
+  private trickBankTimer = 0;
+  private lastTrickType: TrickType | null = null;
+
+  private stats: MatchStats = createEmptyStats();
+  private winner: -1 | 0 | 1 = -1;
+  private userControlIndex = 1; // SILK starts with the ball
+  private inboundTeam: 0 | 1 = 0;
+  private stateTimer = 0;
+
+  private l2Timer = 0;
+  private l2Team: 0 | 1 = 0;
+  private l2BannerText = '';
+  private l2Scored = false;
+
+  private callout: CalloutEvent | null = null;
+  private calloutSeq = 1;
+  private shotMeter: ShotMeterHUD = {
+    visible: false,
+    screenX: 50,
+    screenY: 50,
+    value: 0,
+    sweetCenter: 0.72,
+    sweetWidth: 0.16,
+    feedback: '',
+    feedbackTimer: 0,
+  };
+
+  private hitStopTimer = 0;
+  private timeScale = 1.0;
+  private shakeMag = 0;
+  private crowdHype = 0;
+  private simTime = 0;
+  private rafId = 0;
+  private lastNow = 0;
+  private lastHudPush = 0;
+  private onSnapshot: (snap: GameSnapshot) => void;
+
+  // Responsive canvas cover viewport mapping
+  private viewScale = 1;
+  private viewOffX = 0;
+  private viewOffY = 0;
+
+  private onResize = () => {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(320, window.innerWidth);
+    const h = Math.max(240, window.innerHeight);
+    this.canvas.width = Math.round(w * dpr);
+    this.canvas.height = Math.round(h * dpr);
+    this.canvas.style.width = `${w}px`;
+    this.canvas.style.height = `${h}px`;
+
+    // Cover-fit virtual 1280x720 keeping vertical court action well framed
+    this.viewScale = Math.min(w / VW, h / VH);
+    const coverScale = Math.max(w / VW, h / VH);
+    // Blend toward cover on wide screens so there are no black bars!
+    this.viewScale = coverScale;
+    this.viewOffX = (w - VW * this.viewScale) * 0.5;
+    this.viewOffY = (h - VH * this.viewScale) * 0.5;
+  };
+
+  private onFirstGesture = () => {
+    this.sound.unlock();
+  };
+
+  constructor(canvas: HTMLCanvasElement, onSnapshot: (snap: GameSnapshot) => void) {
+    this.canvas = canvas;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D context unavailable');
+    this.ctx = ctx;
+    this.ht = createHalftonePatterns(ctx);
+    this.onSnapshot = onSnapshot;
+
+    this.initPlayers();
+    this.setupInbound(0, true);
+    this.phase = 'TITLE';
+
+    window.addEventListener('resize', this.onResize);
+    window.addEventListener('pointerdown', this.onFirstGesture, { once: false });
+    window.addEventListener('keydown', this.onFirstGesture, { once: false });
+    this.onResize();
+
+    this.lastNow = performance.now();
+    this.pushSnapshot(true);
+    this.loop(this.lastNow);
+  }
+
+  dispose(): void {
+    cancelAnimationFrame(this.rafId);
+    window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('pointerdown', this.onFirstGesture);
+    window.removeEventListener('keydown', this.onFirstGesture);
+    this.input.dispose();
+    this.sound.dispose();
+  }
+
+  setCourt(courtId: CourtId): void {
+    this.courtId = courtId;
+    this.pushSnapshot(true);
+  }
+
+  setDifficulty(diff: Difficulty): void {
+    this.difficulty = diff;
+    this.pushSnapshot(true);
+  }
+
+  setGameMode(mode: GameMode): void {
+    this.gameMode = mode;
+    this.pushSnapshot(true);
+  }
+
+  toggleMute(): void {
+    this.sound.unlock();
+    this.sound.toggleMute();
+    this.pushSnapshot(true);
+  }
+
+  toggleControls(): void {
+    this.showControls = !this.showControls;
+    this.pushSnapshot(true);
+  }
+
+  togglePause(): void {
+    if (this.phase === 'PLAYING') {
+      this.phase = 'PAUSED';
+    } else if (this.phase === 'PAUSED') {
+      this.phase = 'PLAYING';
+    }
+    this.pushSnapshot(true);
+  }
+
+  returnToTitle(): void {
+    this.phase = 'TITLE';
+    this.scores = [0, 0];
+    this.gbMeter = [0, 0];
+    this.gbActiveTeam = -1;
+    this.gbActiveLevel = 0;
+    this.gbTimer = 0;
+    this.stats = createEmptyStats();
+    this.winner = -1;
+    this.setupInbound(0, true);
+    this.pushSnapshot(true);
+  }
+
+  startMatch(): void {
+    this.sound.unlock();
+    this.scores = [0, 0];
+    this.gbMeter = [0, 0];
+    this.gbActiveTeam = -1;
+    this.gbActiveLevel = 0;
+    this.gbTimer = 0;
+    this.pendingTrickPoints = 0;
+    this.trickMultiplier = 1;
+    this.trickComboLabel = '';
+    this.lastTrickType = null;
+    this.stats = createEmptyStats();
+    this.winner = -1;
+    this.callout = null;
+    this.phase = 'PLAYING';
+    this.setupInbound(0, true);
+    this.triggerCallout('TIP OFF!', 'FIRST TO ' + this.getTargetScore(), 'gold', 1.4);
+    this.pushSnapshot(true);
+  }
+
+  private getTargetScore(): number {
+    return this.gameMode === 'pickup11' ? 11 : 21;
+  }
+
+  private initPlayers(): void {
+    this.players = ROSTER.map((profile, index) => ({
+      profile,
+      index,
+      team: profile.team,
+      x: 0,
+      y: 0,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      facing: profile.team === 0 ? 1 : -1,
+      turbo: 100,
+      isSprinting: false,
+      hasBall: false,
+      action: 'idle',
+      actionTimer: 0,
+      actionDuration: 0,
+      trickType: 'crossover',
+      trickCooldown: 0,
+      dunkStyle: 'tomahawk',
+      dunkStartX: 0,
+      dunkStartZ: 0,
+      dunkTargetHoopX: HOOP_X,
+      dunkPeakY: 2.2,
+      dunkScored: false,
+      stumbleTimer: 0,
+      stealCooldown: 0,
+      shotCharge: 0,
+      shotSweetSpot: 0.72,
+      shotReleased: false,
+      dribblePhase: index * 0.9,
+      stridePhase: index * 1.1,
+      defendTargetIndex: profile.team === 0 ? index + 3 : index - 3,
+      cutTimer: 0,
+      cutCooldown: 1.5,
+      pumpFakeWindow: 0,
+      isUserControlled: false,
+      isPassTarget: false,
+      inGamebreakerAura: false,
+      highlightTimer: 0,
+    }));
+  }
+
+  private setupInbound(team: 0 | 1, resetCenter = false): void {
+    this.possession = team;
+    this.inboundTeam = team;
+    const dir = team === 0 ? 1 : -1;
+
+    const basePositions: Array<[number, number]> = resetCenter
+      ? [
+          [-2.8, -3.3], // 0 Stretch
+          [-3.8, 0.0], // 1 Silk (handler)
+          [-2.6, 3.4], // 2 Brickhouse
+          [2.8, 0.0], // 3 Bonafide
+          [6.8, -1.6], // 4 DJ Titan
+          [4.2, 3.3], // 5 Trey Smooth
+        ]
+      : [
+          [-dir * 5.2, -3.2],
+          [-dir * 6.5, 0.0],
+          [-dir * 4.8, 3.3],
+          [dir * 2.2, 0.0],
+          [dir * 5.8, -1.8],
+          [dir * 3.8, 3.2],
+        ];
+
+    for (let i = 0; i < 6; i++) {
+      const p = this.players[i];
+      const posIdx = team === 0 ? i : (i + 3) % 6;
+      const [bx, bz] = basePositions[posIdx];
+      p.x = bx;
+      p.z = bz;
+      p.y = 0;
+      p.vx = 0;
+      p.vy = 0;
+      p.vz = 0;
+      p.facing = p.team === 0 ? 1 : -1;
+      p.hasBall = false;
+      p.action = 'idle';
+      p.actionTimer = 0;
+      p.actionDuration = 0;
+      p.stumbleTimer = 0;
+      p.shotCharge = 0;
+      p.turbo = Math.min(100, p.turbo + 35);
+      p.inGamebreakerAura = this.gbActiveTeam === p.team;
+    }
+
+    const handlerIdx = team === 0 ? 1 : 3;
+    const handler = this.players[handlerIdx];
+    handler.hasBall = true;
+    this.ball = createBallState();
+    this.ball.carrierIndex = handlerIdx;
+    this.ball.lastTouchTeam = team;
+    this.ball.lastTouchIndex = handlerIdx;
+    this.ball.x = handler.x + handler.facing * 0.5;
+    this.ball.y = 1.0;
+    this.ball.z = handler.z;
+
+    if (team === 0) {
+      this.userControlIndex = handlerIdx;
+    } else {
+      this.userControlIndex = 1;
+    }
+    this.updateUserFlags();
+  }
+
+  private updateUserFlags(): void {
+    const team0 = this.players.filter((p) => p.team === 0);
+    if (!team0.some((p) => p.index === this.userControlIndex)) {
+      this.userControlIndex = 1;
+    }
+    let passTarget = -1;
+    if (this.possession === 0 && this.players[this.userControlIndex]?.hasBall) {
+      const mates = this.players.filter((p) => p.team === 0 && p.index !== this.userControlIndex);
+      mates.sort((a, b) => b.x - a.x);
+      passTarget = mates[0]?.index ?? -1;
+    }
+    for (const p of this.players) {
+      p.isUserControlled = p.index === this.userControlIndex && this.phase !== 'TITLE';
+      p.isPassTarget = p.index === passTarget && this.phase !== 'TITLE';
+      p.inGamebreakerAura = this.gbActiveTeam === p.team && this.gbActiveLevel > 0;
+    }
+  }
+
+  private triggerCallout(
+    title: string,
+    subtitle: string,
+    tone: CalloutEvent['tone'],
+    duration = 1.35,
+    worldPos?: { x: number; y: number; z: number },
+  ): void {
+    this.callout = {
+      id: this.calloutSeq++,
+      title,
+      subtitle,
+      tone,
+      timer: duration,
+      duration,
+      worldX: worldPos?.x,
+      worldY: worldPos?.y,
+      worldZ: worldPos?.z,
+    };
+  }
+
+  private triggerHoopRim(side: -1 | 1, intensity: number): void {
+    const hoop = side < 0 ? this.leftHoop : this.rightHoop;
+    hoop.rimVel = intensity * 8.5;
+    hoop.netWave = intensity * 1.4;
+    hoop.netDir = side < 0 ? 1 : -1;
+    hoop.backboardShake = intensity * 0.14;
+  }
+
+  private loop = (now: number) => {
+    const rawDt = Math.min(0.05, Math.max(0.001, (now - this.lastNow) / 1000));
+    this.lastNow = now;
+
+    const frame = this.input.poll(rawDt);
+
+    if (frame.mutePressed) {
+      this.sound.toggleMute();
+      this.pushSnapshot(true);
+    }
+    if (frame.controlsPressed) {
+      this.showControls = !this.showControls;
+      this.pushSnapshot(true);
+    }
+    if (frame.pausePressed && (this.phase === 'PLAYING' || this.phase === 'PAUSED')) {
+      this.togglePause();
+    }
+
+    if (this.phase !== 'PAUSED') {
+      if (this.hitStopTimer > 0) {
+        this.hitStopTimer = Math.max(0, this.hitStopTimer - rawDt);
+        this.updateHoops(rawDt * 0.3);
+        this.updateCamera(rawDt);
+      } else {
+        const dt = rawDt * this.timeScale;
+        this.simTime += dt;
+        this.update(dt, rawDt, frame);
+      }
+    }
+
+    this.render();
+
+    if (now - this.lastHudPush > 45) {
+      this.pushSnapshot(false);
+      this.lastHudPush = now;
+    }
+
+    this.rafId = requestAnimationFrame(this.loop);
+  };
+
+  private update(dt: number, rawDt: number, input: ReturnType<InputManager['poll']>): void {
+    // Decay shake, crowd hype, callouts, shot meter feedback
+    this.shakeMag = Math.max(0, this.shakeMag - rawDt * 28);
+    this.crowdHype = Math.max(0, this.crowdHype - rawDt * 0.48);
+
+    if (this.callout) {
+      this.callout.timer -= rawDt;
+      if (this.callout.timer <= 0) this.callout = null;
+    }
+    if (this.shotMeter.feedbackTimer > 0) {
+      this.shotMeter.feedbackTimer -= rawDt;
+      if (this.shotMeter.feedbackTimer <= 0) {
+        this.shotMeter.feedback = '';
+      }
+    }
+
+    // Active Gamebreaker timer (Level 1)
+    if (this.gbActiveTeam !== -1 && this.gbActiveLevel === 1 && this.phase === 'PLAYING') {
+      this.gbTimer -= dt;
+      this.sound.setIntensified(true);
+      if (this.gbTimer <= 0) {
+        this.endGamebreaker();
+      }
+    } else if (this.gbActiveLevel !== 2) {
+      this.sound.setIntensified(false);
+    }
+
+    // Pending trick chain window
+    if (this.pendingTrickPoints > 0 && this.phase === 'PLAYING') {
+      this.trickBankTimer -= rawDt;
+      if (this.trickBankTimer <= 0) {
+        this.trickMultiplier = 1;
+        this.trickComboLabel = '';
+      }
+    }
+
+    this.effects.update(dt);
+    this.updateHoops(dt);
+
+    // Phase-specific flow
+    if (this.phase === 'GAMEBREAKER_L2') {
+      this.updateLevel2Sequence(rawDt);
+      this.updateCamera(rawDt);
+      return;
+    }
+
+    if (this.phase === 'SCORE_CELEBRATION') {
+      this.stateTimer -= rawDt;
+      this.timeScale = 1.0;
+      for (const p of this.players) {
+        if (p.y > 0) {
+          p.y = Math.max(0, p.y + p.vy * dt);
+          p.vy -= GRAVITY * dt;
+        }
+      }
+      // Keep ball falling through net!
+      if (this.ball.mode === 'SHOT' || this.ball.mode === 'DUNK') {
+        this.ball.mode = 'LOOSE';
+        this.ball.vx = (Math.random() - 0.5) * 1.4;
+        this.ball.vy = -1.6;
+        this.ball.vz = (Math.random() - 0.5) * 0.8;
+      }
+      updateBall(this.ball, this.players, dt, this.makeBallCallbacks());
+      if (this.stateTimer <= 0) {
+        const w = checkWinner(this.scores, this.getTargetScore());
+        if (w !== -1) {
+          this.winner = w;
+          this.phase = 'GAMEOVER';
+          this.triggerCallout(
+            w === 0 ? 'RUCKER WINS!' : 'GAME OVER',
+            `${this.scores[0]} — ${this.scores[1]}`,
+            w === 0 ? 'gold' : 'crimson',
+            3.0,
+          );
+          this.pushSnapshot(true);
+        } else {
+          this.setupInbound(this.inboundTeam, false);
+          this.phase = 'INBOUND';
+          this.stateTimer = 0.45;
+        }
+      }
+      this.updateCamera(rawDt);
+      return;
+    }
+
+    if (this.phase === 'INBOUND') {
+      this.stateTimer -= rawDt;
+      if (this.stateTimer <= 0) {
+        this.phase = 'PLAYING';
+      }
+      this.updateCamera(rawDt);
+      return;
+    }
+
+    if (this.phase === 'GAMEOVER') {
+      this.updateCamera(rawDt);
+      return;
+    }
+
+    // Active simulation: TITLE (attract mode) or PLAYING
+    const isAttract = this.phase === 'TITLE';
+    this.timeScale += (1.0 - this.timeScale) * Math.min(1, rawDt * 6);
+
+    this.updateUserFlags();
+
+    // Update each player
+    for (const p of this.players) {
+      if (p.trickCooldown > 0) p.trickCooldown = Math.max(0, p.trickCooldown - dt);
+      if (p.stealCooldown > 0) p.stealCooldown = Math.max(0, p.stealCooldown - dt);
+      if (p.cutTimer > 0) p.cutTimer = Math.max(0, p.cutTimer - dt);
+      if (p.cutCooldown > 0) p.cutCooldown = Math.max(0, p.cutCooldown - dt);
+      if (p.pumpFakeWindow > 0) p.pumpFakeWindow = Math.max(0, p.pumpFakeWindow - dt);
+      if (p.highlightTimer > 0) p.highlightTimer = Math.max(0, p.highlightTimer - dt);
+
+      if (p.actionTimer > 0) {
+        p.actionTimer = Math.max(0, p.actionTimer - dt);
+      }
+
+      if (p.action === 'dunk') {
+        this.updateDunkFlight(p, dt);
+        continue;
+      }
+
+      if (p.action === 'stumble') {
+        p.stumbleTimer -= dt;
+        p.x += p.vx * dt;
+        p.z += p.vz * dt;
+        p.vx *= 0.88;
+        p.vz *= 0.88;
+        if (p.stumbleTimer <= 0) {
+          p.action = 'idle';
+        }
+        continue;
+      }
+
+      // Gravity for jumps (shoot / block / oopCatch)
+      if (p.y > 0 || p.vy > 0) {
+        p.y += p.vy * dt;
+        p.vy -= GRAVITY * dt;
+        if (p.y <= 0) {
+          p.y = 0;
+          p.vy = 0;
+          if (p.action === 'block' || p.action === 'shoot' || p.action === 'oopCatch') {
+            p.action = 'idle';
+          }
+        }
+      }
+
+      if (!isAttract && p.isUserControlled) {
+        this.applyUserControl(p, input, dt);
+      } else {
+        const ai = computeAIDecision(
+          p,
+          this.players,
+          this.ball,
+          this.possession,
+          this.difficulty,
+          this.gbMeter,
+          isAttract,
+          dt,
+        );
+        this.applyAIControl(p, ai, dt);
+      }
+
+      // Clamp players inside the cage
+      p.x = Math.max(-HALF_LENGTH + 0.65, Math.min(HALF_LENGTH - 0.65, p.x));
+      p.z = Math.max(-HALF_WIDTH + 0.55, Math.min(HALF_WIDTH - 0.55, p.z));
+    }
+
+    // Check active mid-air shot/dunk blocks
+    this.checkMidAirBlocks();
+
+    // Update ball
+    updateBall(this.ball, this.players, dt, this.makeBallCallbacks());
+
+    // Fire trail particles on blazing ball / Gamebreaker carrier
+    if (this.ball.isFire || (this.gbActiveTeam !== -1 && this.ball.carrierIndex >= 0 && this.players[this.ball.carrierIndex].team === this.gbActiveTeam)) {
+      this.effects.emitFireTrail(this.ball.x, this.ball.y, this.ball.z, 2, this.gbActiveTeam === 1);
+    }
+
+    // Alley-oop catch press check for user!
+    if (
+      !isAttract &&
+      this.ball.mode === 'ALLEY_OOP' &&
+      this.ball.oopCatchWindowOpen &&
+      (input.shootJustPressed || input.shootDown)
+    ) {
+      this.ball.oopPressedInWindow = true;
+    }
+
+    // Shot meter screen anchor
+    this.updateShotMeterAnchor();
+
+    this.updateCamera(rawDt);
+  }
+
+  private applyUserControl(p: PlayerState, input: ReturnType<InputManager['poll']>, dt: number): void {
+    // Allow quick switching on defense
+    if (this.possession !== p.team && input.passPressed) {
+      this.switchDefender();
+      return;
+    }
+
+    // Trigger Gamebreaker with G / Enter!
+    if (input.gamebreakerPressed && this.gbMeter[0] >= 100 && this.possession === 0) {
+      this.activateGamebreaker(0);
+      return;
+    }
+
+    const attackHoopX = HOOP_X;
+    const distToHoop = Math.hypot(attackHoopX - p.x, p.z);
+
+    // Hold-and-release jump shot meter
+    if (p.hasBall && p.action === 'gather') {
+      p.shotCharge = Math.min(1, p.shotCharge + dt * 1.38);
+      if (input.shootJustReleased || p.shotCharge >= 1) {
+        if (input.shootHoldTime < 0.14 && p.shotCharge < 0.25) {
+          // Quick tap = pump fake!
+          p.action = 'pumpFake';
+          p.actionTimer = 0.34;
+          p.actionDuration = 0.34;
+          p.pumpFakeWindow = 0.55;
+          p.shotCharge = 0;
+          this.shotMeter.visible = false;
+        } else {
+          this.releaseJumpShot(p, attackHoopX);
+        }
+      }
+      return;
+    }
+
+    // Movement
+    const speedBase = 4.6 + (p.profile.ratings.speed - 70) * 0.055;
+    const gbBonus = this.gbActiveTeam === p.team ? 1.18 : 1.0;
+    const canSprint = input.turbo && p.turbo > 4;
+    p.isSprinting = canSprint && (Math.abs(input.moveX) > 0.1 || Math.abs(input.moveZ) > 0.1);
+    const speed = speedBase * (p.isSprinting ? 1.44 : 1.0) * gbBonus;
+
+    p.vx = input.moveX * speed;
+    p.vz = input.moveZ * speed * 0.85;
+    p.x += p.vx * dt;
+    p.z += p.vz * dt;
+
+    if (p.isSprinting) {
+      p.turbo = Math.max(0, p.turbo - dt * 24);
+    } else {
+      p.turbo = Math.min(100, p.turbo + dt * 16);
+    }
+
+    const moving = Math.hypot(p.vx, p.vz) > 0.3;
+    if (moving) {
+      p.stridePhase += dt * (p.isSprinting ? 14 : 9.5);
+      if (Math.abs(input.moveX) > 0.15) p.facing = input.moveX > 0 ? 1 : -1;
+      if (p.actionTimer <= 0 && p.y <= 0.02) p.action = 'run';
+    } else if (p.actionTimer <= 0 && p.y <= 0.02) {
+      p.action = 'idle';
+      if (p.hasBall) p.facing = 1;
+    }
+
+    // OFFENSE actions
+    if (p.hasBall) {
+      if (input.trickPressed && p.trickCooldown <= 0 && p.y <= 0.05) {
+        this.performTrick(p, input.turbo);
+        return;
+      }
+
+      if (input.passPressed) {
+        const mates = this.players.filter((m) => m.team === 0 && m.index !== p.index);
+        mates.sort((a, b) => b.x - a.x);
+        const target = mates[0];
+        if (target) {
+          const isOop = input.turbo && Math.hypot(attackHoopX - target.x, target.z) < 7.6;
+          launchPass(this.ball, p, target, isOop);
+          if (isOop) {
+            this.userControlIndex = target.index;
+            this.triggerCallout('ALLEY-OOP!', 'PRESS SPACE TO SLAM!', 'ice', 0.95, {
+              x: target.x,
+              y: 2.6,
+              z: target.z,
+            });
+          } else {
+            this.userControlIndex = target.index;
+          }
+          this.sound.playSqueak();
+          return;
+        }
+      }
+
+      if (input.shootJustPressed && p.y <= 0.05) {
+        const dunkRange = p.isSprinting ? 5.6 : 4.5;
+        if (distToHoop <= dunkRange && p.x > 4.2) {
+          this.startDunk(p, attackHoopX, false);
+        } else {
+          p.action = 'gather';
+          p.actionTimer = 1.0;
+          p.actionDuration = 1.0;
+          p.shotCharge = 0.08;
+          p.shotSweetSpot = isThreePointer(p.x, p.z, attackHoopX) ? 0.78 : 0.68;
+          p.shotReleased = false;
+          this.shotMeter.visible = true;
+          this.shotMeter.sweetCenter = p.shotSweetSpot;
+          this.shotMeter.sweetWidth = p.profile.ratings.shot >= 90 ? 0.18 : 0.14;
+        }
+      }
+      return;
+    }
+
+    // DEFENSE actions
+    if (input.shootJustPressed && p.y <= 0.05) {
+      this.startBlockJump(p);
+    } else if (input.trickPressed && p.stealCooldown <= 0) {
+      this.performStealAttempt(p);
+    }
+  }
+
+  private applyAIControl(p: PlayerState, ai: ReturnType<typeof computeAIDecision>, dt: number): void {
+    const speedBase = 4.2 + (p.profile.ratings.speed - 70) * 0.05;
+    const gbBonus = this.gbActiveTeam === p.team ? 1.16 : 1.0;
+    p.isSprinting = ai.turbo && p.turbo > 6;
+    const speed = speedBase * (p.isSprinting ? 1.38 : 1.0) * gbBonus;
+
+    p.vx = ai.moveX * speed;
+    p.vz = ai.moveZ * speed * 0.85;
+    p.x += p.vx * dt;
+    p.z += p.vz * dt;
+
+    if (p.isSprinting) p.turbo = Math.max(0, p.turbo - dt * 18);
+    else p.turbo = Math.min(100, p.turbo + dt * 14);
+
+    if (Math.hypot(p.vx, p.vz) > 0.3) {
+      p.stridePhase += dt * (p.isSprinting ? 13 : 9);
+      if (Math.abs(ai.moveX) > 0.12) p.facing = ai.moveX > 0 ? 1 : -1;
+      if (p.actionTimer <= 0 && p.y <= 0.02) p.action = 'run';
+    } else if (p.actionTimer <= 0 && p.y <= 0.02) {
+      p.action = 'idle';
+      p.facing = p.team === 0 ? 1 : -1;
+    }
+
+    if (ai.gamebreaker && this.gbMeter[p.team] >= 100 && p.hasBall) {
+      this.activateGamebreaker(p.team);
+      return;
+    }
+    if (ai.trick && p.hasBall && p.trickCooldown <= 0) {
+      this.performTrick(p, ai.turbo);
+      return;
+    }
+    if (ai.passToIndex >= 0 && p.hasBall) {
+      const target = this.players[ai.passToIndex];
+      if (target) {
+        launchPass(this.ball, p, target, ai.alleyOop);
+        return;
+      }
+    }
+    if (ai.shoot && p.hasBall && p.y <= 0.05) {
+      const attackHoopX = p.team === 0 ? HOOP_X : -HOOP_X;
+      const dist = Math.hypot(attackHoopX - p.x, p.z);
+      if (dist < 4.7) {
+        this.startDunk(p, attackHoopX, false);
+      } else {
+        const isThree = isThreePointer(p.x, p.z, attackHoopX);
+        const timingErr = 0.05 + Math.random() * 0.16;
+        const contest = this.nearestDefenderDist(p);
+        const chance = computeShotMakeChance(
+          timingErr,
+          contest,
+          p.profile.ratings.shot,
+          isThree,
+          this.gbActiveTeam === p.team,
+        );
+        launchShot(
+          this.ball,
+          p,
+          attackHoopX,
+          Math.random() < chance,
+          isThree ? 2 : 1,
+          this.gbActiveTeam === p.team,
+          1 - timingErr * 2,
+        );
+        this.sound.playSqueak();
+      }
+      return;
+    }
+    if (ai.block && p.y <= 0.05) {
+      this.startBlockJump(p);
+    } else if (ai.steal && p.stealCooldown <= 0) {
+      this.performStealAttempt(p);
+    }
+  }
+
+  private performTrick(p: PlayerState, turbo: boolean): void {
+    const oppTeam: 0 | 1 = p.team === 0 ? 1 : 0;
+    const pool = turbo ? TRICK_LIST : TRICK_LIST.slice(0, 4);
+    const chosen = pool[Math.floor(Math.random() * pool.length)];
+    p.trickType = chosen;
+    p.action = 'trick';
+    p.actionTimer = 0.42;
+    p.actionDuration = 0.42;
+    p.trickCooldown = 0.56;
+
+    const isHeezay = chosen === 'heezay';
+    this.sound.playTrick(isHeezay);
+    this.sound.playSqueak();
+
+    // Small lateral burst
+    p.x += p.facing * 0.45;
+    p.z += (Math.random() > 0.5 ? 1 : -1) * 0.35;
+
+    // Check closest defender for ANKLE BREAKER!
+    let victim: PlayerState | null = null;
+    let bestDist = 3.1;
+    for (const opp of this.players) {
+      if (opp.team !== oppTeam || opp.action === 'stumble') continue;
+      const d = Math.hypot(opp.x - p.x, opp.z - p.z);
+      if (d < bestDist) {
+        bestDist = d;
+        victim = opp;
+      }
+    }
+
+    if (victim) {
+      const breakChance = (isHeezay ? 0.72 : 0.42) + (p.profile.ratings.handles - 75) * 0.01;
+      const repeated = this.lastTrickType === chosen;
+      this.lastTrickType = chosen;
+      const award = computeTrickAward(TRICK_NAMES[chosen].pts, this.trickMultiplier, repeated);
+
+      if (p.team === 0) {
+        this.pendingTrickPoints += award;
+        this.trickMultiplier = Math.min(5, this.trickMultiplier + 1);
+        this.trickComboLabel = TRICK_NAMES[chosen].label;
+        this.trickBankTimer = 6.0;
+        this.stats.totalTrickPoints += award;
+        this.stats.maxTrickChain = Math.max(this.stats.maxTrickChain, this.trickMultiplier);
+      }
+
+      if (Math.random() < breakChance) {
+        victim.action = 'stumble';
+        victim.stumbleTimer = 1.25;
+        victim.vx = -p.facing * 3.4;
+        victim.vz = (victim.z - p.z) * 1.4;
+        this.stats.ankleBreakers[p.team] += 1;
+        this.effects.emitAnkleBreaker(victim.x, victim.z);
+        this.sound.playAnkleBreaker();
+        this.hitStopTimer = 0.06;
+        this.crowdHype = Math.max(this.crowdHype, 0.9);
+        this.triggerCallout(
+          isHeezay ? 'OFF THE HEEZAY!' : 'ANKLE BREAKER!',
+          p.team === 0 ? `+${award.toLocaleString()} ×${this.trickMultiplier}` : victim.profile.name,
+          isHeezay ? 'gold' : 'ice',
+          1.25,
+          { x: victim.x, y: 2.3, z: victim.z },
+        );
+      } else if (p.team === 0 && this.phase === 'PLAYING') {
+        this.triggerCallout(
+          TRICK_NAMES[chosen].label,
+          `+${award.toLocaleString()}`,
+          'gold',
+          0.75,
+          { x: p.x, y: 2.5, z: p.z },
+        );
+      }
+    }
+  }
+
+  private startDunk(p: PlayerState, targetHoopX: number, fromOop: boolean): void {
+    p.action = 'dunk';
+    p.actionDuration = fromOop ? 0.52 : 0.62;
+    p.actionTimer = p.actionDuration;
+    p.dunkStartX = p.x;
+    p.dunkStartZ = p.z;
+    p.dunkTargetHoopX = targetHoopX;
+    p.dunkPeakY = fromOop ? 2.45 : 2.15;
+    p.dunkScored = false;
+    p.facing = targetHoopX >= p.x ? 1 : -1;
+    p.dunkStyle =
+      this.gbActiveTeam === p.team
+        ? 'gamebreaker'
+        : fromOop
+          ? 'selfOop'
+          : DUNK_STYLES[Math.floor(Math.random() * DUNK_STYLES.length)];
+
+    this.ball.mode = 'DUNK';
+    this.ball.carrierIndex = p.index;
+    this.ball.lastTouchTeam = p.team;
+    this.ball.lastTouchIndex = p.index;
+    this.ball.isFire = this.gbActiveTeam === p.team || fromOop;
+    this.sound.playSqueak();
+  }
+
+  private updateDunkFlight(p: PlayerState, dt: number): void {
+    const t = Math.min(1, 1 - p.actionTimer / p.actionDuration);
+    const rimLandingX = p.dunkTargetHoopX + (p.dunkTargetHoopX > 0 ? -0.45 : 0.45);
+    p.x = p.dunkStartX + (rimLandingX - p.dunkStartX) * Math.min(1, t * 1.08);
+    p.z = p.dunkStartZ + (0 - p.dunkStartZ) * Math.min(1, t * 1.08);
+    p.y = Math.sin(t * Math.PI) * p.dunkPeakY;
+
+    if (!p.dunkScored && t >= 0.78) {
+      p.dunkScored = true;
+      const isGB = this.gbActiveTeam === p.team;
+      const side: -1 | 1 = p.dunkTargetHoopX >= 0 ? 1 : -1;
+      this.triggerHoopRim(side, isGB ? 1.55 : 1.15);
+      this.effects.emitDunkBurst(p.dunkTargetHoopX, RIM_Y, 0, isGB);
+      this.sound.playDunkBoom(isGB);
+      this.hitStopTimer = isGB ? 0.085 : 0.055;
+      this.shakeMag = isGB ? 14 : 9;
+      this.crowdHype = 1.0;
+      this.stats.dunks[p.team] += 1;
+
+      const label =
+        isGB
+          ? 'GAMEBREAKER SLAM!'
+          : p.dunkStyle === 'windmill'
+            ? 'WINDMILL!'
+            : p.dunkStyle === 'spin360'
+              ? '360° SLAM!'
+              : p.dunkStyle === 'betweenLegs'
+                ? 'BETWEEN THE LEGS!'
+                : p.dunkStyle === 'selfOop'
+                  ? 'ALLEY-OOP!'
+                  : 'TOMAHAWK!';
+
+      this.handleBucketScored(p.team, 1, isGB, p.dunkTargetHoopX, label);
+    }
+
+    if (p.actionTimer <= 0) {
+      p.y = 0;
+      p.action = 'idle';
+    }
+  }
+
+  private releaseJumpShot(p: PlayerState, targetHoopX: number): void {
+    const isThree = isThreePointer(p.x, p.z, targetHoopX);
+    const err = Math.abs(p.shotCharge - p.shotSweetSpot);
+    const contest = this.nearestDefenderDist(p);
+    const isGB = this.gbActiveTeam === p.team;
+    const chance = computeShotMakeChance(err, contest, p.profile.ratings.shot, isThree, isGB);
+    const willMake = Math.random() < chance;
+
+    this.shotMeter.visible = false;
+    this.shotMeter.feedbackTimer = 0.85;
+    if (err < 0.075) this.shotMeter.feedback = 'SPLASH!';
+    else if (err < 0.14) this.shotMeter.feedback = 'GOOD';
+    else if (p.shotCharge < p.shotSweetSpot) this.shotMeter.feedback = 'EARLY';
+    else this.shotMeter.feedback = 'LATE';
+
+    launchShot(this.ball, p, targetHoopX, willMake, isThree ? 2 : 1, isGB, 1 - err * 2);
+    this.sound.playSqueak();
+  }
+
+  private startBlockJump(p: PlayerState): void {
+    p.action = 'block';
+    p.actionTimer = 0.48;
+    p.actionDuration = 0.48;
+    p.vy = 8.4 + (p.profile.ratings.block - 70) * 0.06;
+  }
+
+  private performStealAttempt(p: PlayerState): void {
+    p.action = 'steal';
+    p.actionTimer = 0.28;
+    p.actionDuration = 0.28;
+    p.stealCooldown = 0.7;
+
+    const oppTeam: 0 | 1 = p.team === 0 ? 1 : 0;
+    const carrier = this.players.find((o) => o.team === oppTeam && o.hasBall);
+    if (!carrier || carrier.action === 'dunk') return;
+
+    const d = Math.hypot(carrier.x - p.x, carrier.z - p.z);
+    if (d < 1.65) {
+      const chance = 0.34 + (p.profile.ratings.speed - 75) * 0.008;
+      if (Math.random() < chance) {
+        carrier.hasBall = false;
+        this.stats.steals[p.team] += 1;
+        this.effects.emitAnkleBreaker(carrier.x, carrier.z);
+        this.sound.playBlock();
+        this.possession = p.team;
+        p.hasBall = true;
+        this.ball.mode = 'HELD';
+        this.ball.carrierIndex = p.index;
+        this.ball.lastTouchTeam = p.team;
+        this.ball.lastTouchIndex = p.index;
+        if (this.gbActiveTeam === oppTeam) this.endGamebreaker();
+        if (p.team === 0) {
+          this.userControlIndex = p.index;
+        } else {
+          this.wipePendingTricks();
+        }
+        this.triggerCallout('RIPPED!', `${p.profile.name} STEAL`, p.team === 0 ? 'gold' : 'crimson', 0.95, {
+          x: p.x,
+          y: 2.3,
+          z: p.z,
+        });
+      }
+    }
+  }
+
+  private checkMidAirBlocks(): void {
+    if (this.ball.mode !== 'DUNK' && !(this.ball.mode === 'SHOT' && this.ball.shotTime < 0.25)) {
+      return;
+    }
+    const shooterTeam = this.ball.lastTouchTeam;
+    const oppTeam: 0 | 1 = shooterTeam === 0 ? 1 : 0;
+    for (const def of this.players) {
+      if (def.team !== oppTeam || def.action !== 'block' || def.y < 0.35) continue;
+      const d = Math.hypot(def.x - this.ball.x, def.z - this.ball.z);
+      const dy = Math.abs(def.y + 2.2 - this.ball.y);
+      if (d < 1.25 && dy < 1.15 && Math.random() < 0.55) {
+        // MONSTER BLOCK!
+        const dir = def.team === 0 ? 1 : -1;
+        setBallLoose(this.ball, this.players, dir * 5.2, 4.2, (Math.random() - 0.5) * 3.5, 0.26);
+        this.stats.blocks[def.team] += 1;
+        this.effects.emitBlockSwat(def.x, def.y + 2.0, def.z);
+        this.sound.playBlock();
+        this.hitStopTimer = 0.075;
+        this.shakeMag = 10;
+        this.crowdHype = 0.95;
+        if (this.gbActiveTeam === shooterTeam) this.endGamebreaker();
+        if (shooterTeam === 0) this.wipePendingTricks();
+        this.triggerCallout(
+          "DINNER'S SERVED!",
+          `${def.profile.name} SWAT!`,
+          def.team === 0 ? 'gold' : 'crimson',
+          1.3,
+          { x: def.x, y: 2.9, z: def.z },
+        );
+        break;
+      }
+    }
+  }
+
+  private activateGamebreaker(team: 0 | 1): void {
+    const isAttract = this.phase === 'TITLE';
+    const isL2 = !isAttract && this.gbMeter[team] >= 200;
+    this.gbMeter[team] = 0;
+    this.gbActiveTeam = team;
+    this.gbActiveLevel = isL2 ? 2 : 1;
+    if (!isAttract) {
+      this.stats.gamebreakers[team] += 1;
+      this.sound.playGamebreaker();
+      this.effects.triggerFlash(isL2 ? '#FF5964' : '#FFE066', 0.22);
+    }
+    this.crowdHype = 1.0;
+
+    if (isL2) {
+      this.phase = 'GAMEBREAKER_L2';
+      this.l2Team = team;
+      this.l2Timer = 0;
+      this.l2Scored = false;
+      this.l2BannerText = team === 0 ? 'RUCKER LEVEL 2 GAMEBREAKER!' : 'BLACKTOP LEVEL 2 GAMEBREAKER!';
+      this.timeScale = 0.45;
+      this.triggerCallout('LEVEL 2 GAMEBREAKER!', '+3 / -2 SWING!', 'gold', 2.0);
+    } else {
+      this.gbTimer = 14.0;
+      if (!isAttract) {
+        this.triggerCallout(
+          'GAMEBREAKER LV.1!',
+          '+2/-1 INSIDE · +3/-1 DEEP',
+          team === 0 ? 'gold' : 'crimson',
+          1.5,
+        );
+      }
+    }
+    if (!isAttract) this.pushSnapshot(true);
+  }
+
+  private updateLevel2Sequence(rawDt: number): void {
+    this.l2Timer += rawDt;
+    const t = Math.min(1, this.l2Timer / 2.2);
+    const team = this.l2Team;
+    const targetHoopX = team === 0 ? HOOP_X : -HOOP_X;
+    const dir = team === 0 ? 1 : -1;
+    const squad = this.players.filter((p) => p.team === team);
+    const p1 = squad[1] || squad[0]; // guard
+    const p2 = squad[0]; // finisher (Stretch / Bonafide)
+    const p3 = squad[2] || squad[0]; // wing
+
+    p1.x = -dir * 1.2 + dir * Math.min(0.4, t) * 4;
+    p1.z = 0;
+    p1.action = t < 0.35 ? 'trick' : 'celebrate';
+    p1.trickType = 'heezay';
+
+    p3.x = dir * 3.8;
+    p3.z = -2.2;
+    p3.action = 'pass';
+
+    const dunkT = Math.max(0, Math.min(1, (t - 0.35) / 0.52));
+    p2.x = dir * (2.5 + dunkT * 7.2);
+    p2.z = 0;
+    p2.y = Math.sin(dunkT * Math.PI) * 2.9;
+    p2.facing = dir;
+    p2.action = dunkT > 0 ? 'dunk' : 'run';
+    p2.dunkStyle = 'gamebreaker';
+    p2.actionDuration = 1;
+    p2.actionTimer = Math.max(0, 1 - dunkT);
+
+    this.ball.mode = 'HELD';
+    this.ball.carrierIndex = p2.index;
+    this.ball.x = p2.x + dir * 0.4;
+    this.ball.y = p2.y + 2.0;
+    this.ball.z = 0;
+    this.ball.isFire = true;
+    this.effects.emitFireTrail(this.ball.x, this.ball.y, this.ball.z, 3, team === 1);
+
+    if (!this.l2Scored && t >= 0.84) {
+      this.l2Scored = true;
+      this.triggerHoopRim(dir as -1 | 1, 1.9);
+      this.effects.emitDunkBurst(targetHoopX, RIM_Y, 0, true);
+      this.sound.playDunkBoom(true);
+      this.shakeMag = 18;
+      this.handleBucketScored(team, 1, true, targetHoopX, 'UNSTOPPABLE! +3 / -2');
+      this.timeScale = 1.0;
+    }
+  }
+
+  private endGamebreaker(): void {
+    this.gbActiveTeam = -1;
+    this.gbActiveLevel = 0;
+    this.gbTimer = 0;
+    this.ball.isFire = false;
+    this.sound.setIntensified(false);
+    for (const p of this.players) p.inGamebreakerAura = false;
+  }
+
+  private wipePendingTricks(): void {
+    this.pendingTrickPoints = 0;
+    this.trickMultiplier = 1;
+    this.trickComboLabel = '';
+    this.trickBankTimer = 0;
+  }
+
+  private handleBucketScored(
+    team: 0 | 1,
+    basePoints: number,
+    isGB: boolean,
+    hoopX: number,
+    customTitle?: string,
+  ): void {
+    if (this.phase === 'TITLE') {
+      this.effects.emitSwish(hoopX, RIM_Y - 0.15, 0);
+      this.crowdHype = Math.max(this.crowdHype, 0.7);
+      if (isGB) this.endGamebreaker();
+      this.setupInbound(team === 0 ? 1 : 0, false);
+      return;
+    }
+
+    const level: 0 | 1 | 2 = isGB ? (this.gbActiveLevel === 2 ? 2 : 1) : 0;
+    const delta = computeScoreDelta(basePoints, isGB, level);
+    this.scores = applyScoreChange(this.scores, team, delta);
+
+    if (basePoints >= 2) this.stats.twos[team] += 1;
+
+    // Cash pending trick points into Gamebreaker meter!
+    if (team === 0) {
+      this.gbMeter[0] = addGamebreakerFill(this.gbMeter[0], this.pendingTrickPoints, delta.add);
+      this.wipePendingTricks();
+    } else {
+      this.gbMeter[1] = addGamebreakerFill(this.gbMeter[1], 1800, delta.add);
+    }
+
+    if (isGB) {
+      this.endGamebreaker();
+    }
+
+    const subtitle =
+      delta.subtract > 0
+        ? `+${delta.add} / -${delta.subtract} SWING!`
+        : basePoints >= 2
+          ? 'FROM DOWNTOWN (+2)'
+          : `+${delta.add} PT`;
+
+    this.triggerCallout(
+      customTitle || (basePoints >= 2 ? 'SPLASH!' : 'BUCKET!'),
+      subtitle,
+      team === 0 ? 'gold' : 'crimson',
+      1.35,
+      { x: hoopX, y: RIM_Y + 0.5, z: 0 },
+    );
+
+    this.effects.emitSwish(hoopX, RIM_Y - 0.15, 0);
+    this.inboundTeam = team === 0 ? 1 : 0;
+    this.phase = 'SCORE_CELEBRATION';
+    this.stateTimer = 1.25;
+    this.pushSnapshot(true);
+  }
+
+  private makeBallCallbacks() {
+    return {
+      onDribble: () => {
+        if (this.phase === 'PLAYING') this.sound.playDribble();
+      },
+      onPassCatch: (receiver: PlayerState, isAlleyOop: boolean) => {
+        receiver.hasBall = true;
+        this.possession = receiver.team;
+        this.ball.carrierIndex = receiver.index;
+        this.ball.lastTouchTeam = receiver.team;
+        this.ball.lastTouchIndex = receiver.index;
+        if (isAlleyOop) {
+          const attackHoopX = receiver.team === 0 ? HOOP_X : -HOOP_X;
+          const canSlam =
+            this.ball.oopPressedInWindow ||
+            receiver.team === 1 ||
+            this.phase === 'TITLE' ||
+            this.difficulty === 'rookie' ||
+            this.difficulty === 'street';
+          if (canSlam) {
+            this.startDunk(receiver, attackHoopX, true);
+          } else {
+            this.ball.mode = 'HELD';
+          }
+        } else {
+          this.ball.mode = 'HELD';
+          this.sound.playDribble();
+        }
+      },
+      onShotResult: (scored: boolean, value: number, isGB: boolean, team: 0 | 1, rimX: number) => {
+        if (scored) {
+          this.sound.playSwish();
+          this.crowdHype = Math.max(this.crowdHype, value >= 2 ? 0.9 : 0.65);
+          this.handleBucketScored(team, value, isGB, rimX);
+        } else {
+          this.sound.playRimClang();
+          if (team === 0 && this.gbActiveTeam === 0) this.endGamebreaker();
+          if (team === 0) this.wipePendingTricks();
+        }
+      },
+      onLoosePickup: (player: PlayerState) => {
+        player.hasBall = true;
+        this.possession = player.team;
+        this.ball.mode = 'HELD';
+        this.ball.carrierIndex = player.index;
+        this.ball.lastTouchTeam = player.team;
+        this.ball.lastTouchIndex = player.index;
+        if (player.team === 0 && this.phase === 'PLAYING') {
+          this.userControlIndex = player.index;
+        }
+        this.sound.playDribble();
+      },
+      onRimHit: (side: -1 | 1, intensity: number) => {
+        this.triggerHoopRim(side, intensity);
+      },
+    };
+  }
+
+  private nearestDefenderDist(shooter: PlayerState): number {
+    const oppTeam: 0 | 1 = shooter.team === 0 ? 1 : 0;
+    let best = 99;
+    for (const p of this.players) {
+      if (p.team !== oppTeam || p.action === 'stumble') continue;
+      best = Math.min(best, Math.hypot(p.x - shooter.x, p.z - shooter.z));
+    }
+    return best;
+  }
+
+  private switchDefender(): void {
+    const user = this.players[this.userControlIndex];
+    const team0 = this.players.filter((p) => p.team === 0 && p.index !== user.index);
+    const ballPos = { x: this.ball.x, z: this.ball.z };
+    team0.sort(
+      (a, b) =>
+        Math.hypot(a.x - ballPos.x, a.z - ballPos.z) -
+        Math.hypot(b.x - ballPos.x, b.z - ballPos.z),
+    );
+    if (team0[0]) this.userControlIndex = team0[0].index;
+    this.updateUserFlags();
+  }
+
+  private updateHoops(dt: number): void {
+    for (const h of [this.leftHoop, this.rightHoop]) {
+      const spring = -h.rimFlex * 120 - h.rimVel * 11;
+      h.rimVel += spring * dt;
+      h.rimFlex += h.rimVel * dt;
+      if (Math.abs(h.rimFlex) < 0.002 && Math.abs(h.rimVel) < 0.01) {
+        h.rimFlex = 0;
+        h.rimVel = 0;
+      }
+      h.netWave *= Math.pow(0.08, dt);
+      h.backboardShake *= Math.pow(0.02, dt);
+    }
+  }
+
+  private updateCamera(rawDt: number): void {
+    const targetX =
+      this.phase === 'TITLE'
+        ? Math.sin(this.simTime * 0.28) * 2.2
+        : Math.max(-3.6, Math.min(3.6, this.ball.x * 0.42));
+    const targetZoom =
+      this.phase === 'GAMEBREAKER_L2'
+        ? 1.16
+        : this.ball.mode === 'DUNK'
+          ? 1.11
+          : 1.0;
+    const focusY = this.ball.mode === 'DUNK' || this.phase === 'GAMEBREAKER_L2' ? Math.min(1.6, this.ball.y * 0.5) : 0;
+
+    this.proj.camX += (targetX - this.proj.camX) * Math.min(1, rawDt * 4.5);
+    this.proj.camZoom += (targetZoom - this.proj.camZoom) * Math.min(1, rawDt * 5.0);
+    this.proj.camFocusY += (focusY - this.proj.camFocusY) * Math.min(1, rawDt * 5.0);
+    this.proj.shakeX = (Math.random() - 0.5) * this.shakeMag * 2;
+    this.proj.shakeY = (Math.random() - 0.5) * this.shakeMag * 2;
+  }
+
+  private updateShotMeterAnchor(): void {
+    const shooter = this.players[this.userControlIndex];
+    if (shooter && shooter.action === 'gather') {
+      this.shotMeter.visible = true;
+      this.shotMeter.value = shooter.shotCharge;
+      const pt = this.proj.project(shooter.x + shooter.facing * 0.9, shooter.y + 1.85, shooter.z);
+      const px = this.viewOffX + pt.x * this.viewScale;
+      const py = this.viewOffY + pt.y * this.viewScale;
+      this.shotMeter.screenX = Math.max(12, Math.min(88, (px / Math.max(1, window.innerWidth)) * 100));
+      this.shotMeter.screenY = Math.max(16, Math.min(78, (py / Math.max(1, window.innerHeight)) * 100));
+    } else {
+      this.shotMeter.visible = false;
+    }
+  }
+
+  private render(): void {
+    const ctx = this.ctx;
+    const theme = COURTS[this.courtId];
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = theme.skyTop;
+    ctx.fillRect(0, 0, window.innerWidth, window.innerHeight);
+
+    ctx.translate(this.viewOffX, this.viewOffY);
+    ctx.scale(this.viewScale, this.viewScale);
+
+    // 1. Court, skyline, crowd, chain-link fence
+    drawCourtBackground(ctx, theme, this.ht, this.proj, this.simTime, this.crowdHype);
+
+    // 2. Speed lines on turbo dunk / Gamebreaker!
+    if (this.ball.mode === 'DUNK' || this.phase === 'GAMEBREAKER_L2') {
+      const dir = this.ball.lastTouchTeam === 0 ? 1 : -1;
+      this.effects.drawSpeedLines(ctx, this.phase === 'GAMEBREAKER_L2' ? 0.85 : 0.55, dir);
+    }
+
+    // 3. Ground shockwaves + Alley-Oop lob arc
+    this.effects.drawGroundEffects(ctx, this.proj, theme);
+    if (this.ball.mode === 'ALLEY_OOP' && this.ball.passTargetIndex >= 0) {
+      const tgt = this.players[this.ball.passTargetIndex];
+      this.effects.drawAlleyOopArc(
+        ctx,
+        this.proj,
+        this.ball.passFromX,
+        this.ball.passFromY,
+        this.ball.passFromZ,
+        tgt.x,
+        RIM_Y - 0.1,
+        tgt.z,
+        this.simTime,
+      );
+    }
+
+    // 4. Split Hoops Back (drawn behind players/ball)
+    drawHoopBack(ctx, theme, this.proj, -1, this.leftHoop);
+    drawHoopBack(ctx, theme, this.proj, 1, this.rightHoop);
+
+    // 5. Depth-sorted players + ball
+    type DrawItem = { z: number; draw: () => void };
+    const items: DrawItem[] = [];
+    for (const p of this.players) {
+      items.push({
+        z: p.z,
+        draw: () => drawPlayer(ctx, theme, this.proj, p, this.simTime, this.gbActiveTeam === p.team),
+      });
+    }
+    items.push({
+      z: this.ball.z + 0.08,
+      draw: () => {
+        const bp = this.proj.project(this.ball.x, this.ball.y, this.ball.z);
+        const ground = this.proj.project(this.ball.x, 0, this.ball.z);
+        ctx.fillStyle = 'rgba(0,0,0,0.32)';
+        ctx.beginPath();
+        ctx.ellipse(ground.x, ground.y, 14 * ground.scale, 4 * ground.scale, 0, 0, Math.PI * 2);
+        ctx.fill();
+        drawComicBall(ctx, bp.x, bp.y, 17 * bp.scale, this.ball.spin, this.ball.isFire, theme.inkColor);
+      },
+    });
+    items.sort((a, b) => a.z - b.z);
+    for (const item of items) item.draw();
+
+    // 6. Split Hoops Front (ball drops inside net!)
+    drawHoopFront(ctx, theme, this.proj, -1, this.leftHoop);
+    drawHoopFront(ctx, theme, this.proj, 1, this.rightHoop);
+
+    // 7. Particles, Rooftop rain, Starburst Callout, Comic Flash
+    this.effects.drawParticles(ctx, this.proj, theme);
+    if (theme.hasRain) this.effects.drawRain(ctx, this.simTime);
+    if (this.phase !== 'TITLE') {
+      this.effects.drawCallout(ctx, this.proj, this.callout);
+    }
+    this.effects.drawFlash(ctx);
+
+    ctx.restore();
+  }
+
+  private pushSnapshot(force: boolean): void {
+    void force;
+    const ctrl = this.players[this.userControlIndex] || this.players[1];
+    this.onSnapshot({
+      phase: this.phase,
+      courtId: this.courtId,
+      difficulty: this.difficulty,
+      gameMode: this.gameMode,
+      targetScore: this.getTargetScore(),
+      audioMuted: this.sound.isMuted,
+      showControls: this.showControls,
+      scores: [this.scores[0], this.scores[1]],
+      possession: this.possession,
+      gbMeter: [this.gbMeter[0], this.gbMeter[1]],
+      gbActiveTeam: this.gbActiveTeam,
+      gbActiveLevel: this.gbActiveLevel,
+      gbTimer: this.gbTimer,
+      pendingTrickPoints: this.pendingTrickPoints,
+      trickMultiplier: this.trickMultiplier,
+      trickComboLabel: this.trickComboLabel,
+      trickBankTimer: this.trickBankTimer,
+      controlledPlayer: {
+        name: ctrl.profile.name,
+        number: ctrl.profile.number,
+        role: ctrl.profile.role,
+        turbo: Math.round(ctrl.turbo),
+        hasBall: ctrl.hasBall,
+        onOffense: this.possession === 0,
+        inOopWindow: this.ball.mode === 'ALLEY_OOP' && this.ball.oopCatchWindowOpen,
+      },
+      callout: this.callout ? { ...this.callout } : null,
+      shotMeter: { ...this.shotMeter },
+      stats: {
+        dunks: [...this.stats.dunks] as [number, number],
+        ankleBreakers: [...this.stats.ankleBreakers] as [number, number],
+        blocks: [...this.stats.blocks] as [number, number],
+        steals: [...this.stats.steals] as [number, number],
+        twos: [...this.stats.twos] as [number, number],
+        gamebreakers: [...this.stats.gamebreakers] as [number, number],
+        maxTrickChain: this.stats.maxTrickChain,
+        totalTrickPoints: this.stats.totalTrickPoints,
+      },
+      winner: this.winner,
+      l2BannerText: this.l2BannerText,
+    });
+  }
+}
