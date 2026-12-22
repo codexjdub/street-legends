@@ -173,13 +173,12 @@ export function updateBall(
 
     if (ball.mode === 'DUNK') {
       const t = carrier.actionDuration > 0 ? 1 - carrier.actionTimer / carrier.actionDuration : 0;
-      const windup =
-        carrier.dunkStyle === 'windmill' || carrier.dunkStyle === 'spin360'
-          ? -Math.PI * 1.45 + t * Math.PI * 1.85
-          : -Math.PI * 0.88 + t * Math.PI * 0.85;
-      ball.x = carrier.x + carrier.facing * (0.28 + Math.cos(windup) * 0.56);
-      ball.y = carrier.y + 1.82 - Math.sin(windup) * 0.44;
-      ball.z = carrier.z;
+      // Match sprite frame 3 (cocked back behind head -> slamming forward toward rim)
+      const handX = t < 0.65 ? -0.68 + t * 1.1 : 0.35 + (t - 0.65) * 1.0;
+      const handY = t < 0.65 ? 2.48 - t * 0.25 : 2.25 - (t - 0.65) * 0.6;
+      ball.x = carrier.x + carrier.facing * handX;
+      ball.y = carrier.y + handY;
+      ball.z = carrier.z + 0.04;
       ball.spin += dt * 16;
       return;
     }
@@ -197,32 +196,35 @@ export function updateBall(
     }
 
     const bounce = Math.abs(Math.sin(carrier.dribblePhase));
-    let handOffsetX = carrier.facing * 0.52;
-    let handY = 0.16 + bounce * 0.96;
+    let handOffsetX = carrier.facing * 0.72;
+    let handY = 0.2 + bounce * 1.05;
 
     if (carrier.action === 'trick') {
       const p = carrier.actionDuration > 0 ? 1 - carrier.actionTimer / carrier.actionDuration : 0;
       if (carrier.trickType === 'crossover') {
-        handOffsetX = carrier.facing * (0.55 - Math.sin(p * Math.PI) * 1.05);
-        handY = 0.35 + Math.abs(Math.cos(p * Math.PI * 2)) * 0.48;
+        handOffsetX = carrier.facing * (0.68 - Math.sin(p * Math.PI) * 1.15);
+        handY = 0.32 + Math.abs(Math.cos(p * Math.PI * 2)) * 0.52;
       } else if (carrier.trickType === 'heezay') {
-        handOffsetX = carrier.facing * 0.35;
-        handY = 2.08 + Math.sin(p * Math.PI) * 0.45;
+        handOffsetX = carrier.facing * 0.4;
+        handY = 2.2 + Math.sin(p * Math.PI) * 0.42;
       } else {
-        handOffsetX = carrier.facing * Math.cos(p * Math.PI * 2) * 0.56;
-        handY = 0.85;
+        handOffsetX = carrier.facing * Math.cos(p * Math.PI * 2) * 0.68;
+        handY = 0.78;
       }
     } else if (carrier.action === 'pumpFake' || carrier.action === 'gather') {
-      handOffsetX = carrier.facing * 0.28;
-      handY = carrier.y + 1.98;
+      handOffsetX = carrier.facing * 0.52;
+      handY = carrier.y + 1.48;
+    } else if (carrier.action === 'shoot') {
+      handOffsetX = carrier.facing * 0.42;
+      handY = carrier.y + 2.55;
     } else if (carrier.y > 0.08) {
-      handOffsetX = carrier.facing * 0.32;
-      handY = carrier.y + 1.85;
+      handOffsetX = carrier.facing * 0.48;
+      handY = carrier.y + 2.0;
     }
 
     ball.x = carrier.x + handOffsetX;
     ball.y = handY;
-    ball.z = carrier.z + 0.05;
+    ball.z = carrier.z + 0.06;
     ball.spin += dt * (speed > 0.6 ? 10 : 5);
     return;
   }

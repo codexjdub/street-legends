@@ -9,6 +9,7 @@ import {
   computeTrickAward,
   isThreePointer,
 } from '../rules';
+import { AssetStore } from '../render/AssetStore';
 import {
   CourtProjection,
   HalftonePatterns,
@@ -23,6 +24,7 @@ import { drawPlayer } from '../render/PlayerRenderer';
 import {
   BallState,
   CalloutEvent,
+  ControlPreset,
   CourtId,
   Difficulty,
   DunkStyle,
@@ -48,7 +50,7 @@ import {
   setBallLoose,
   updateBall,
 } from './BallPhysics';
-import { InputManager } from './InputManager';
+import { CONTROL_LEGENDS, CONTROL_PRESET_ORDER, InputManager } from './InputManager';
 
 const TRICK_NAMES: Record<TrickType, { label: string; pts: number }> = {
   crossover: { label: 'CROSSOVER', pts: 2000 },
@@ -97,9 +99,10 @@ export class GameEngine {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
   private ht: HalftonePatterns;
+  private assets = new AssetStore();
   private proj = new CourtProjection();
   private effects = new EffectsRenderer();
-  private input = new InputManager();
+  private input: InputManager;
   private sound = new SoundEngine();
 
   private phase: GamePhase = 'TITLE';
@@ -193,6 +196,7 @@ export class GameEngine {
     if (!ctx) throw new Error('Canvas 2D context unavailable');
     this.ctx = ctx;
     this.ht = createHalftonePatterns(ctx);
+    this.input = new InputManager(canvas);
     this.onSnapshot = onSnapshot;
 
     this.initPlayers();
@@ -230,6 +234,18 @@ export class GameEngine {
 
   setGameMode(mode: GameMode): void {
     this.gameMode = mode;
+    this.pushSnapshot(true);
+  }
+
+  setControlPreset(preset: ControlPreset): void {
+    this.input.setPreset(preset);
+    this.pushSnapshot(true);
+  }
+
+  cycleControlPreset(): void {
+    const idx = CONTROL_PRESET_ORDER.indexOf(this.input.getPreset());
+    const next = CONTROL_PRESET_ORDER[(idx + 1) % CONTROL_PRESET_ORDER.length];
+    this.input.setPreset(next);
     this.pushSnapshot(true);
   }
 
@@ -758,7 +774,8 @@ export class GameEngine {
           launchPass(this.ball, p, target, isOop);
           if (isOop) {
             this.userControlIndex = target.index;
-            this.triggerCallout('ALLEY-OOP!', 'PRESS SPACE TO SLAM!', 'ice', 0.95, {
+            const legend = CONTROL_LEGENDS[this.input.getPreset()];
+            this.triggerCallout('ALLEY-OOP!', `PRESS ${legend.shootKey.toUpperCase()} TO SLAM!`, 'ice', 0.95, {
               x: target.x,
               y: 2.6,
               z: target.z,
@@ -1364,21 +1381,21 @@ export class GameEngine {
   private updateCamera(rawDt: number): void {
     const targetX =
       this.phase === 'TITLE'
-        ? Math.sin(this.simTime * 0.28) * 2.2
-        : Math.max(-3.6, Math.min(3.6, this.ball.x * 0.42));
+        ? Math.sin(this.simTime * 0.25) * 1.4
+        : Math.max(-2.6, Math.min(2.6, this.ball.x * 0.28));
     const targetZoom =
       this.phase === 'GAMEBREAKER_L2'
-        ? 1.16
+        ? 1.15
         : this.ball.mode === 'DUNK'
-          ? 1.11
-          : 1.0;
-    const focusY = this.ball.mode === 'DUNK' || this.phase === 'GAMEBREAKER_L2' ? Math.min(1.6, this.ball.y * 0.5) : 0;
+          ? 1.1
+          : 1.05;
+    const focusY = this.ball.mode === 'DUNK' || this.phase === 'GAMEBREAKER_L2' ? Math.min(1.4, this.ball.y * 0.45) : 0;
 
-    this.proj.camX += (targetX - this.proj.camX) * Math.min(1, rawDt * 4.5);
-    this.proj.camZoom += (targetZoom - this.proj.camZoom) * Math.min(1, rawDt * 5.0);
-    this.proj.camFocusY += (focusY - this.proj.camFocusY) * Math.min(1, rawDt * 5.0);
-    this.proj.shakeX = (Math.random() - 0.5) * this.shakeMag * 2;
-    this.proj.shakeY = (Math.random() - 0.5) * this.shakeMag * 2;
+    this.proj.camX += (targetX - this.proj.camX) * Math.min(1, rawDt * 4.2);
+    this.proj.camZoom += (targetZoom - this.proj.camZoom) * Math.min(1, rawDt * 4.8);
+    this.proj.camFocusY += (focusY - this.proj.camFocusY) * Math.min(1, rawDt * 4.8);
+    this.proj.shakeX = (Math.random() - 0.5) * this.shakeMag * 1.6;
+    this.proj.shakeY = (Math.random() - 0.5) * this.shakeMag * 1.6;
   }
 
   private updateShotMeterAnchor(): void {
@@ -1409,13 +1426,13 @@ export class GameEngine {
     ctx.translate(this.viewOffX, this.viewOffY);
     ctx.scale(this.viewScale, this.viewScale);
 
-    // 1. Court, skyline, crowd, chain-link fence
-    drawCourtBackground(ctx, theme, this.ht, this.proj, this.simTime, this.crowdHype);
+    // 1. Real painted court background with subtle dynamic floodlight flares
+    drawCourtBackground(ctx, theme, this.ht, this.proj, this.simTime, this.crowdHype, this.assets);
 
     // 2. Speed lines on turbo dunk / Gamebreaker!
     if (this.ball.mode === 'DUNK' || this.phase === 'GAMEBREAKER_L2') {
       const dir = this.ball.lastTouchTeam === 0 ? 1 : -1;
-      this.effects.drawSpeedLines(ctx, this.phase === 'GAMEBREAKER_L2' ? 0.85 : 0.55, dir);
+      this.effects.drawSpeedLines(ctx, this.phase === 'GAMEBREAKER_L2' ? 0.85 : 0.45, dir);
     }
 
     // 3. Ground shockwaves + Alley-Oop lob arc
@@ -1439,13 +1456,14 @@ export class GameEngine {
     drawHoopBack(ctx, theme, this.proj, -1, this.leftHoop);
     drawHoopBack(ctx, theme, this.proj, 1, this.rightHoop);
 
-    // 5. Depth-sorted players + ball
+    // 5. Depth-sorted illustrated players + painted basketball
     type DrawItem = { z: number; draw: () => void };
     const items: DrawItem[] = [];
     for (const p of this.players) {
       items.push({
         z: p.z,
-        draw: () => drawPlayer(ctx, theme, this.proj, p, this.simTime, this.gbActiveTeam === p.team),
+        draw: () =>
+          drawPlayer(ctx, theme, this.proj, p, this.simTime, this.gbActiveTeam === p.team, this.assets),
       });
     }
     items.push({
@@ -1453,17 +1471,17 @@ export class GameEngine {
       draw: () => {
         const bp = this.proj.project(this.ball.x, this.ball.y, this.ball.z);
         const ground = this.proj.project(this.ball.x, 0, this.ball.z);
-        ctx.fillStyle = 'rgba(0,0,0,0.32)';
+        ctx.fillStyle = 'rgba(0,0,0,0.34)';
         ctx.beginPath();
         ctx.ellipse(ground.x, ground.y, 14 * ground.scale, 4 * ground.scale, 0, 0, Math.PI * 2);
         ctx.fill();
-        drawComicBall(ctx, bp.x, bp.y, 17 * bp.scale, this.ball.spin, this.ball.isFire, theme.inkColor);
+        drawComicBall(ctx, bp.x, bp.y, 16.5 * bp.scale, this.ball.spin, this.ball.isFire, theme.inkColor);
       },
     });
     items.sort((a, b) => a.z - b.z);
     for (const item of items) item.draw();
 
-    // 6. Split Hoops Front (ball drops inside net!)
+    // 6. Split Hoops Front (ball drops inside chain/nylon net!)
     drawHoopFront(ctx, theme, this.proj, -1, this.leftHoop);
     drawHoopFront(ctx, theme, this.proj, 1, this.rightHoop);
 
@@ -1486,6 +1504,7 @@ export class GameEngine {
       courtId: this.courtId,
       difficulty: this.difficulty,
       gameMode: this.gameMode,
+      controlPreset: this.input.getPreset(),
       targetScore: this.getTargetScore(),
       audioMuted: this.sound.isMuted,
       showControls: this.showControls,

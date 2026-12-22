@@ -17,6 +17,7 @@ export const GRAVITY = 21.5;
 export type CourtId = 'rucker' | 'venice' | 'rooftop';
 export type Difficulty = 'rookie' | 'street' | 'legend';
 export type GameMode = 'pickup11' | 'street21';
+export type ControlPreset = 'arcade' | 'wasdMouse' | 'compactWasd';
 export type HairStyle = 'afro' | 'cornrows' | 'headband' | 'fade' | 'buzz';
 
 export type TrickType =
@@ -79,7 +80,7 @@ export interface PlayerProfile {
   team: 0 | 1;
   role: string;
   height: number; // meters, 1.85..2.13
-  build: number; // width scale 0.92..1.18
+  build: number; // width scale 0.92..1.20
   skin: string;
   hairColor: string;
   hairStyle: HairStyle;
@@ -211,6 +212,7 @@ export interface CourtTheme {
   hasOcean: boolean;
   hasBrownstones: boolean;
   hasSkyscrapers: boolean;
+  netType: 'chain' | 'nylon';
 }
 
 export interface MatchStats {
@@ -252,12 +254,13 @@ export interface GameSnapshot {
   courtId: CourtId;
   difficulty: Difficulty;
   gameMode: GameMode;
+  controlPreset: ControlPreset;
   targetScore: number;
   audioMuted: boolean;
   showControls: boolean;
   scores: [number, number];
   possession: 0 | 1;
-  gbMeter: [number, number]; // 0..200
+  gbMeter: [number, number];
   gbActiveTeam: -1 | 0 | 1;
   gbActiveLevel: 0 | 1 | 2;
   gbTimer: number;

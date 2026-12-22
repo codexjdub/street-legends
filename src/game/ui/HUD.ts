@@ -1,10 +1,13 @@
+import { CONTROL_LEGENDS, CONTROL_PRESET_ORDER } from '../engine/InputManager';
 import { COURT_ORDER, COURTS, ROSTER } from '../roster';
-import { CourtId, Difficulty, GameMode, GameSnapshot } from '../types';
+import { ControlPreset, CourtId, Difficulty, GameMode, GameSnapshot } from '../types';
 
 export interface HUDCallbacks {
   onSelectCourt: (id: CourtId) => void;
   onSelectDifficulty: (d: Difficulty) => void;
   onSelectMode: (m: GameMode) => void;
+  onSelectControlPreset: (p: ControlPreset) => void;
+  onCycleControlPreset: () => void;
   onStartMatch: () => void;
   onTogglePause: () => void;
   onToggleMute: () => void;
@@ -19,6 +22,7 @@ export class StreetHUD {
   private lastCourt = '';
   private lastDiff = '';
   private lastMode = '';
+  private lastPreset = '';
 
   constructor(root: HTMLElement, cb: HUDCallbacks) {
     this.root = root;
@@ -30,15 +34,13 @@ export class StreetHUD {
       this.lastPhase !== snap.phase ||
       this.lastCourt !== snap.courtId ||
       this.lastDiff !== snap.difficulty ||
-      this.lastMode !== snap.gameMode;
+      this.lastMode !== snap.gameMode ||
+      this.lastPreset !== snap.controlPreset;
 
     if (snap.phase === 'TITLE') {
       if (keyChanged) {
         this.renderTitle(snap);
-        this.lastPhase = snap.phase;
-        this.lastCourt = snap.courtId;
-        this.lastDiff = snap.difficulty;
-        this.lastMode = snap.gameMode;
+        this.syncKeys(snap);
       }
       return;
     }
@@ -46,7 +48,7 @@ export class StreetHUD {
     if (snap.phase === 'PAUSED') {
       if (keyChanged) {
         this.renderPause(snap);
-        this.lastPhase = snap.phase;
+        this.syncKeys(snap);
       }
       return;
     }
@@ -54,37 +56,47 @@ export class StreetHUD {
     if (snap.phase === 'GAMEOVER') {
       if (keyChanged) {
         this.renderGameOver(snap);
-        this.lastPhase = snap.phase;
+        this.syncKeys(snap);
       }
       return;
     }
 
-    // Active gameplay HUD (lightweight DOM sync)
     if (keyChanged) {
-      this.root.innerHTML = this.buildGameplayShell();
+      this.root.innerHTML = this.buildGameplayShell(snap.controlPreset);
       this.bindGameplayButtons();
-      this.lastPhase = snap.phase;
-      this.lastCourt = snap.courtId;
-      this.lastDiff = snap.difficulty;
-      this.lastMode = snap.gameMode;
+      this.syncKeys(snap);
     }
 
     this.updateGameplayValues(snap);
   }
 
+  private syncKeys(snap: GameSnapshot): void {
+    this.lastPhase = snap.phase;
+    this.lastCourt = snap.courtId;
+    this.lastDiff = snap.difficulty;
+    this.lastMode = snap.gameMode;
+    this.lastPreset = snap.controlPreset;
+  }
+
   private renderTitle(snap: GameSnapshot): void {
+    const legend = CONTROL_LEGENDS[snap.controlPreset];
     const courtCards = COURT_ORDER.map((id) => {
       const c = COURTS[id];
       const active = snap.courtId === id ? 'is-active' : '';
       return `
         <button type="button" class="court-card ${active}" data-court="${id}">
-          <span class="court-swatch" style="background: linear-gradient(180deg, ${c.skyTop}, ${c.skyHorizon} 65%, ${c.keyColor} 65%);"></span>
+          <span class="court-thumb" style="background-image: url('./assets/courts/${id}.jpg');"></span>
           <span class="court-meta">
             <strong>${c.name}</strong>
             <small>${c.subtitle}</small>
           </span>
         </button>
       `;
+    }).join('');
+
+    const presetButtons = CONTROL_PRESET_ORDER.map((p) => {
+      const info = CONTROL_LEGENDS[p];
+      return `<button type="button" class="seg-btn ${snap.controlPreset === p ? 'is-active' : ''}" data-preset="${p}">${info.shortName}</button>`;
     }).join('');
 
     const rck = ROSTER.filter((p) => p.team === 0);
@@ -102,7 +114,7 @@ export class StreetHUD {
       <div class="title-overlay">
         <section class="title-panel">
           <div class="brand-lockup">
-            <p class="eyebrow">3-ON-3 COMIC INK STREETBALL</p>
+            <p class="eyebrow">3-ON-3 ARCADE STREETBALL</p>
             <h1 class="game-title">STREET LEGENDS</h1>
           </div>
 
@@ -129,12 +141,17 @@ export class StreetHUD {
             </div>
           </div>
 
+          <div class="picker-block">
+            <span class="picker-label">CONTROLS</span>
+            <div class="seg-group">${presetButtons}</div>
+          </div>
+
           <div class="squad-strip">${squadHTML}</div>
 
           <div class="title-actions">
             <button type="button" id="btn-tip-off" class="btn-primary">TIP OFF</button>
           </div>
-          <p class="title-hint">WASD Move · Shift Turbo · J Trick/Steal · Space Shoot/Dunk · L Pass/Oop · G Gamebreaker</p>
+          <p class="title-hint">${legend.hintText}</p>
         </section>
       </div>
     `;
@@ -148,10 +165,15 @@ export class StreetHUD {
     this.root.querySelectorAll<HTMLButtonElement>('[data-diff]').forEach((btn) => {
       btn.addEventListener('click', () => this.cb.onSelectDifficulty(btn.dataset.diff as Difficulty));
     });
+    this.root.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => this.cb.onSelectControlPreset(btn.dataset.preset as ControlPreset));
+    });
     this.root.querySelector('#btn-tip-off')?.addEventListener('click', () => this.cb.onStartMatch());
   }
 
-  private buildGameplayShell(): string {
+  private buildGameplayShell(preset: ControlPreset): string {
+    const legend = CONTROL_LEGENDS[preset];
+    const itemsHtml = legend.items.map((it) => `<span><kbd>${it.k}</kbd> ${it.label}</span>`).join('');
     return `
       <div class="hud-top">
         <div class="scorebug">
@@ -189,7 +211,7 @@ export class StreetHUD {
       <div class="hud-bottom-left">
         <div id="trick-pill" class="trick-pill hidden">
           <strong id="trick-pts">+0</strong>
-          <span id="trick-mult">x1</span>
+          <span id="trick-mult">×1</span>
           <small id="trick-label"></small>
         </div>
         <div class="player-card">
@@ -205,15 +227,9 @@ export class StreetHUD {
       </div>
 
       <div class="hud-bottom-right">
-        <div id="controls-bar" class="controls-bar">
-          <span><kbd>WASD</kbd> Move</span>
-          <span><kbd>Shift</kbd> Turbo</span>
-          <span><kbd>J</kbd> Trick/Steal</span>
-          <span><kbd>Space</kbd> Shoot/Dunk</span>
-          <span><kbd>L</kbd> Pass/Oop</span>
-          <span><kbd>G</kbd> Gamebreaker</span>
-        </div>
+        <div id="controls-bar" class="controls-bar">${itemsHtml}</div>
         <div class="hud-icon-row">
+          <button type="button" id="btn-ctrl" class="icon-btn" title="Switch Control Preset">CTRL</button>
           <button type="button" id="btn-mute" class="icon-btn" title="Mute Audio (M)">AUDIO</button>
           <button type="button" id="btn-help" class="icon-btn" title="Toggle Controls (H)">KEYS</button>
           <button type="button" id="btn-pause" class="icon-btn" title="Pause (Esc)">PAUSE</button>
@@ -223,12 +239,14 @@ export class StreetHUD {
   }
 
   private bindGameplayButtons(): void {
+    this.root.querySelector('#btn-ctrl')?.addEventListener('click', () => this.cb.onCycleControlPreset());
     this.root.querySelector('#btn-mute')?.addEventListener('click', () => this.cb.onToggleMute());
     this.root.querySelector('#btn-help')?.addEventListener('click', () => this.cb.onToggleControls());
     this.root.querySelector('#btn-pause')?.addEventListener('click', () => this.cb.onTogglePause());
   }
 
   private updateGameplayValues(snap: GameSnapshot): void {
+    const legend = CONTROL_LEGENDS[snap.controlPreset];
     const s0 = this.root.querySelector('#sb-score-0');
     const s1 = this.root.querySelector('#sb-score-1');
     if (s0) s0.textContent = String(snap.scores[0]);
@@ -260,9 +278,9 @@ export class StreetHUD {
       if (snap.gbActiveTeam === 0) {
         gbStatus.textContent = snap.gbActiveLevel === 2 ? 'LV.2 ACTIVE!' : `FIRE ${Math.ceil(snap.gbTimer)}s`;
       } else if (snap.gbMeter[0] >= 200) {
-        gbStatus.textContent = 'LV.2 [G]!';
+        gbStatus.textContent = `LV.2 [${legend.gbKey}]!`;
       } else if (snap.gbMeter[0] >= 100) {
-        gbStatus.textContent = 'GB READY [G]';
+        gbStatus.textContent = `GB READY [${legend.gbKey}]`;
       } else {
         gbStatus.textContent = '';
       }
@@ -294,7 +312,6 @@ export class StreetHUD {
       if (tl) tl.textContent = snap.trickComboLabel;
     }
 
-    // World-projected shot meter
     const sm = this.root.querySelector<HTMLElement>('#shot-meter');
     const sweet = this.root.querySelector<HTMLElement>('#sm-sweet');
     const needle = this.root.querySelector<HTMLElement>('#sm-needle');
@@ -326,11 +343,20 @@ export class StreetHUD {
   }
 
   private renderPause(snap: GameSnapshot): void {
+    const presetButtons = CONTROL_PRESET_ORDER.map((p) => {
+      const info = CONTROL_LEGENDS[p];
+      return `<button type="button" class="seg-btn ${snap.controlPreset === p ? 'is-active' : ''}" data-preset="${p}">${info.shortName}</button>`;
+    }).join('');
+
     this.root.innerHTML = `
       <div class="modal-backdrop">
         <div class="modal-card">
           <h2>PAUSED</h2>
           <p class="modal-sub">${COURTS[snap.courtId].name} · ${snap.scores[0]} — ${snap.scores[1]}</p>
+          <div class="picker-block" style="text-align:left">
+            <span class="picker-label">CONTROLS</span>
+            <div class="seg-group">${presetButtons}</div>
+          </div>
           <div class="modal-actions">
             <button type="button" id="btn-resume" class="btn-primary">RESUME</button>
             <button type="button" id="btn-restart" class="btn-secondary">RESTART</button>
@@ -339,6 +365,9 @@ export class StreetHUD {
         </div>
       </div>
     `;
+    this.root.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => this.cb.onSelectControlPreset(btn.dataset.preset as ControlPreset));
+    });
     this.root.querySelector('#btn-resume')?.addEventListener('click', () => this.cb.onTogglePause());
     this.root.querySelector('#btn-restart')?.addEventListener('click', () => this.cb.onStartMatch());
     this.root.querySelector('#btn-menu')?.addEventListener('click', () => this.cb.onReturnTitle());
