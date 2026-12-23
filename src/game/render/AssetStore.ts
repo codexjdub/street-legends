@@ -1,7 +1,7 @@
 import { COURT_ORDER, ROSTER } from '../roster';
 import { CourtId } from '../types';
 
-export type ClipName = 'run' | 'drib' | 'xov' | 'def' | 'blk' | 'js' | 'dk' | 'idle' | 'stb';
+export type ClipName = 'run' | 'walk' | 'drib' | 'xov' | 'def' | 'blk' | 'js' | 'dk' | 'idle' | 'stb';
 
 export interface ClipMeta {
   start: number;

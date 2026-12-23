@@ -100,9 +100,14 @@ function pickClipAndFrame(
         const f = Math.floor((((p.stridePhase / (Math.PI * 2)) % 1) + 1) % 1 * n);
         return { clip: 'def', frame: f };
       }
-      if (speed < 0.42) {
+      if (speed < 0.35) {
         const n = countOf('idle', 8);
         return { clip: 'idle', frame: Math.floor((time * 5.8 + p.index * 1.9) % n) };
+      }
+      if (speed < 3.6) {
+        const n = countOf('walk', 12);
+        const f = Math.floor((((p.stridePhase / (Math.PI * 2)) % 1) + 1) % 1 * n);
+        return { clip: 'walk', frame: f };
       }
       const n = countOf('run', 16);
       const f = Math.floor((((p.stridePhase / (Math.PI * 2)) % 1) + 1) % 1 * n);
@@ -405,7 +410,7 @@ export function drawPlayer(
     if (jamHead) {
       const hx = tr.ox + rect.head[0] * tr.drawW;
       const hy = tr.oy + rect.head[1] * tr.drawH;
-      const headSize = (bigHeadMode ? 88 : 54) * tr.sc;
+      const headSize = (bigHeadMode ? 84 : 42) * tr.sc;
       ctx.drawImage(
         jamHead.img,
         jamHead.sx,
@@ -413,14 +418,14 @@ export function drawPlayer(
         jamHead.sw,
         jamHead.sh,
         hx - headSize * 0.48,
-        hy - headSize * 0.61,
+        hy - headSize * 0.62,
         headSize,
         headSize,
       );
     }
   };
 
-  // 2. Render glossy hardwood floor reflection on Jam Arena + muscular 116-frame 3D->2D PBR athlete + illustrated head!
+  // 2. Render glossy hardwood floor reflection on Jam Arena + muscular 128-frame 3D->2D PBR athlete + illustrated head!
   if (atlas && rect) {
     if (theme.id === 'arena') {
       const reflAlpha = Math.max(0.05, 0.22 - p.y * 0.055);
@@ -472,7 +477,7 @@ export function drawPlayer(
 
   // 3. Floating name badge above user-controlled player (or ON FIRE badge!)
   if (p.isUserControlled || p.isOnFire) {
-    const tagY = tr.footWorldY - (bigHeadMode ? 228 : 204) * tr.sc;
+    const tagY = tr.footWorldY - (bigHeadMode ? 226 : 198) * tr.sc;
     ctx.save();
     ctx.font = '800 12px "Space Grotesk", system-ui, sans-serif';
     ctx.textAlign = 'center';
