@@ -379,4 +379,96 @@ export class SoundEngine {
     src.start(t);
     src.stop(t + 1.0);
   }
+
+  playGlassShatter(): void {
+    if (!this.ctx || this.muted || this.ctx.state !== 'running' || !this.noiseBuffer) return;
+    const t = this.ctx.currentTime;
+    // Sparkling high-frequency glass crash + heavy sub boom
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const hp = this.ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.setValueAtTime(2800, t);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.34, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.65);
+    src.connect(hp);
+    hp.connect(gain);
+    gain.connect(this.ctx.destination);
+    src.start(t);
+    src.stop(t + 0.68);
+    for (let i = 0; i < 6; i++) {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      const st = t + i * 0.045;
+      osc.frequency.setValueAtTime(2200 + Math.random() * 2400, st);
+      g.gain.setValueAtTime(0.06, st);
+      g.gain.exponentialRampToValueAtTime(0.001, st + 0.14);
+      osc.connect(g);
+      g.connect(this.ctx.destination);
+      osc.start(st);
+      osc.stop(st + 0.16);
+    }
+    this.playDunkBoom(true);
+  }
+
+  playShove(): void {
+    if (!this.ctx || this.muted || this.ctx.state !== 'running') return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(190, t);
+    osc.frequency.exponentialRampToValueAtTime(48, t + 0.18);
+    gain.gain.setValueAtTime(0.26, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.22);
+    this.playBlock();
+  }
+
+  playOnFire(): void {
+    if (!this.ctx || this.muted || this.ctx.state !== 'running') return;
+    const t = this.ctx.currentTime;
+    const notes = [261.6, 329.6, 392.0, 523.25];
+    notes.forEach((freq, idx) => {
+      const osc = this.ctx!.createOscillator();
+      const gain = this.ctx!.createGain();
+      osc.type = 'sawtooth';
+      const st = t + idx * 0.06;
+      osc.frequency.setValueAtTime(freq, st);
+      gain.gain.setValueAtTime(0.11, st);
+      gain.gain.exponentialRampToValueAtTime(0.001, st + 0.28);
+      osc.connect(gain);
+      gain.connect(this.ctx!.destination);
+      osc.start(st);
+      osc.stop(st + 0.3);
+    });
+    this.playCrowdRoar(0.24);
+  }
+
+  private lastAnnounceAt = 0;
+
+  /** Hyped NBA Jam-style arcade announcer callouts (safely guarded for browsers without SpeechSynthesis). */
+  speakAnnouncer(line: string, priority = false): void {
+    if (this.muted) return;
+    const now = performance.now();
+    if (!priority && now - this.lastAnnounceAt < 1300) return;
+    this.lastAnnounceAt = now;
+    try {
+      const synth = typeof window !== 'undefined' ? window.speechSynthesis : null;
+      if (!synth || typeof SpeechSynthesisUtterance === 'undefined') return;
+      synth.cancel();
+      const utter = new SpeechSynthesisUtterance(line);
+      utter.rate = 1.2;
+      utter.pitch = 0.85;
+      utter.volume = 0.92;
+      synth.speak(utter);
+    } catch {
+      // Ignore if speech synthesis is unavailable in headless/restricted browsers
+    }
+  }
 }

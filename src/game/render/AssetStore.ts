@@ -16,6 +16,15 @@ export interface ClipFrameRect {
   sh: number;
   footY: number;
   hand: [number, number];
+  head: [number, number];
+}
+
+export interface BigHeadRect {
+  img: HTMLImageElement;
+  sx: number;
+  sy: number;
+  sw: number;
+  sh: number;
 }
 
 export interface HoopAssetMeta {
@@ -38,6 +47,8 @@ interface GridAtlasesManifest {
   footY: number;
   clips: Record<ClipName, ClipMeta>;
   hands: Record<string, Array<[number, number]>>;
+  headAnchors?: Array<[number, number]>;
+  bigHeads?: { cell: number; order: string[] };
   hoop: HoopAssetMeta;
 }
 
@@ -48,6 +59,8 @@ export class AssetStore {
   private readySprites = new Set<string>();
   private hoopImg: HTMLImageElement;
   private hoopReady = false;
+  private bigHeadsImg: HTMLImageElement;
+  private bigHeadsReady = false;
   private manifest: GridAtlasesManifest | null = null;
 
   constructor() {
@@ -77,6 +90,13 @@ export class AssetStore {
       this.hoopReady = true;
     };
     this.hoopImg.src = './assets/hoop_painted.webp';
+
+    this.bigHeadsImg = new Image();
+    this.bigHeadsImg.decoding = 'async';
+    this.bigHeadsImg.onload = () => {
+      this.bigHeadsReady = true;
+    };
+    this.bigHeadsImg.src = './assets/sprites/big_heads.webp';
 
     fetch('./assets/sprites/atlases.json')
       .then((res) => (res.ok ? res.json() : null))
@@ -114,6 +134,7 @@ export class AssetStore {
     const col = globalIdx % m.cols;
     const row = Math.floor(globalIdx / m.cols);
     const hand = m.hands[playerId]?.[globalIdx] ?? [0.58, 0.52];
+    const head = m.headAnchors?.[globalIdx] ?? [0.5, 0.24];
     return {
       sx: col * m.fw,
       sy: row * m.fh,
@@ -121,6 +142,21 @@ export class AssetStore {
       sh: m.fh,
       footY: m.footY,
       hand,
+      head,
+    };
+  }
+
+  getBigHead(playerId: string): BigHeadRect | null {
+    if (!this.bigHeadsReady || !this.manifest?.bigHeads) return null;
+    const idx = this.manifest.bigHeads.order.indexOf(playerId);
+    if (idx < 0) return null;
+    const cell = this.manifest.bigHeads.cell;
+    return {
+      img: this.bigHeadsImg,
+      sx: idx * cell,
+      sy: 0,
+      sw: cell,
+      sh: cell,
     };
   }
 

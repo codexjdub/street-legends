@@ -40,6 +40,7 @@ import {
   PlayerState,
   RIM_Y,
   ShotMeterHUD,
+  SquadSize,
   TrickType,
 } from '../types';
 import { computeAIDecision } from './AIController';
@@ -74,7 +75,9 @@ const DUNK_STYLES: DunkStyle[] = [
   'tomahawk',
   'spin360',
   'windmill',
+  'frontFlip',
   'betweenLegs',
+  'backboardShatter',
   'selfOop',
 ];
 
@@ -92,7 +95,7 @@ function createEmptyStats(): MatchStats {
 }
 
 function createHoopState(): HoopVisualState {
-  return { rimFlex: 0, rimVel: 0, netWave: 0, netDir: 1, backboardShake: 0 };
+  return { rimFlex: 0, rimVel: 0, netWave: 0, netDir: 1, backboardShake: 0, fireTimer: 0 };
 }
 
 export class GameEngine {
@@ -106,9 +109,11 @@ export class GameEngine {
   private sound = new SoundEngine();
 
   private phase: GamePhase = 'TITLE';
-  private courtId: CourtId = 'rucker';
+  private courtId: CourtId = 'arena';
   private difficulty: Difficulty = 'street';
   private gameMode: GameMode = 'street21';
+  private squadSize: SquadSize = 2;
+  private bigHeadMode = false;
   private showControls = true;
 
   private players: PlayerState[] = [];
@@ -237,6 +242,18 @@ export class GameEngine {
     this.pushSnapshot(true);
   }
 
+  setSquadSize(size: SquadSize): void {
+    this.squadSize = size;
+    this.applySquadActiveFlags();
+    this.setupInbound(0, true);
+    this.pushSnapshot(true);
+  }
+
+  toggleBigHeadMode(): void {
+    this.bigHeadMode = !this.bigHeadMode;
+    this.pushSnapshot(true);
+  }
+
   setControlPreset(preset: ControlPreset): void {
     this.input.setPreset(preset);
     this.pushSnapshot(true);
@@ -278,6 +295,7 @@ export class GameEngine {
     this.gbTimer = 0;
     this.stats = createEmptyStats();
     this.winner = -1;
+    this.resetAllStreaks();
     this.setupInbound(0, true);
     this.pushSnapshot(true);
   }
@@ -296,10 +314,45 @@ export class GameEngine {
     this.stats = createEmptyStats();
     this.winner = -1;
     this.callout = null;
+    this.leftHoop.fireTimer = 0;
+    this.rightHoop.fireTimer = 0;
+    this.resetAllStreaks();
+    this.applySquadActiveFlags();
     this.phase = 'PLAYING';
     this.setupInbound(0, true);
-    this.triggerCallout('TIP OFF!', 'FIRST TO ' + this.getTargetScore(), 'gold', 1.4);
+    this.triggerCallout(
+      this.squadSize === 2 ? 'JAM TIP OFF!' : 'TIP OFF!',
+      `${this.squadSize}V${this.squadSize} · FIRST TO ${this.getTargetScore()}`,
+      'gold',
+      1.4,
+    );
+    this.sound.speakAnnouncer('Welcome to Street Legends! Tip off!', true);
     this.pushSnapshot(true);
+  }
+
+  private resetAllStreaks(): void {
+    for (const p of this.players) {
+      p.streakCount = 0;
+      p.isHeatingUp = false;
+      p.isOnFire = false;
+    }
+  }
+
+  private applySquadActiveFlags(): void {
+    // In 2v2 JAM mode: Stretch(0) & Silk(1) vs Bonafide(3) & Trey Smooth(5)
+    for (const p of this.players) {
+      p.active = this.squadSize === 3 || (p.index !== 2 && p.index !== 4);
+    }
+    if (this.squadSize === 2) {
+      this.players[0].defendTargetIndex = 5;
+      this.players[1].defendTargetIndex = 3;
+      this.players[3].defendTargetIndex = 1;
+      this.players[5].defendTargetIndex = 0;
+    } else {
+      for (const p of this.players) {
+        p.defendTargetIndex = p.team === 0 ? p.index + 3 : p.index - 3;
+      }
+    }
   }
 
   private getTargetScore(): number {
@@ -347,7 +400,12 @@ export class GameEngine {
       isPassTarget: false,
       inGamebreakerAura: false,
       highlightTimer: 0,
+      streakCount: 0,
+      isHeatingUp: false,
+      isOnFire: false,
+      active: true,
     }));
+    this.applySquadActiveFlags();
   }
 
   private setupInbound(team: 0 | 1, resetCenter = false): void {
@@ -390,7 +448,7 @@ export class GameEngine {
       p.actionDuration = 0;
       p.stumbleTimer = 0;
       p.shotCharge = 0;
-      p.turbo = Math.min(100, p.turbo + 35);
+      p.turbo = p.isOnFire ? 100 : Math.min(100, p.turbo + 35);
       p.inGamebreakerAura = this.gbActiveTeam === p.team;
     }
 
@@ -401,6 +459,7 @@ export class GameEngine {
     this.ball.carrierIndex = handlerIdx;
     this.ball.lastTouchTeam = team;
     this.ball.lastTouchIndex = handlerIdx;
+    this.ball.isFire = handler.isOnFire || this.gbActiveTeam === team;
     this.ball.x = handler.x + handler.facing * 0.5;
     this.ball.y = 1.0;
     this.ball.z = handler.z;
@@ -414,20 +473,20 @@ export class GameEngine {
   }
 
   private updateUserFlags(): void {
-    const team0 = this.players.filter((p) => p.team === 0);
+    const team0 = this.players.filter((p) => p.active && p.team === 0);
     if (!team0.some((p) => p.index === this.userControlIndex)) {
       this.userControlIndex = 1;
     }
     let passTarget = -1;
     if (this.possession === 0 && this.players[this.userControlIndex]?.hasBall) {
-      const mates = this.players.filter((p) => p.team === 0 && p.index !== this.userControlIndex);
+      const mates = this.players.filter((p) => p.active && p.team === 0 && p.index !== this.userControlIndex);
       mates.sort((a, b) => b.x - a.x);
       passTarget = mates[0]?.index ?? -1;
     }
     for (const p of this.players) {
-      p.isUserControlled = p.index === this.userControlIndex && this.phase !== 'TITLE';
-      p.isPassTarget = p.index === passTarget && this.phase !== 'TITLE';
-      p.inGamebreakerAura = this.gbActiveTeam === p.team && this.gbActiveLevel > 0;
+      p.isUserControlled = p.active && p.index === this.userControlIndex && this.phase !== 'TITLE';
+      p.isPassTarget = p.active && p.index === passTarget && this.phase !== 'TITLE';
+      p.inGamebreakerAura = p.active && this.gbActiveTeam === p.team && this.gbActiveLevel > 0;
     }
   }
 
@@ -606,12 +665,21 @@ export class GameEngine {
 
     // Update each player
     for (const p of this.players) {
+      if (!p.active) continue;
       if (p.trickCooldown > 0) p.trickCooldown = Math.max(0, p.trickCooldown - dt);
       if (p.stealCooldown > 0) p.stealCooldown = Math.max(0, p.stealCooldown - dt);
       if (p.cutTimer > 0) p.cutTimer = Math.max(0, p.cutTimer - dt);
       if (p.cutCooldown > 0) p.cutCooldown = Math.max(0, p.cutCooldown - dt);
       if (p.pumpFakeWindow > 0) p.pumpFakeWindow = Math.max(0, p.pumpFakeWindow - dt);
       if (p.highlightTimer > 0) p.highlightTimer = Math.max(0, p.highlightTimer - dt);
+
+      // NBA Jam ON FIRE perk: unlimited turbo + blazing ember trail!
+      if (p.isOnFire) {
+        p.turbo = 100;
+        if (Math.random() < dt * 22) {
+          this.effects.emitFireTrail(p.x, p.y + 1.15, p.z, 1, p.team === 1);
+        }
+      }
 
       if (p.actionTimer > 0) {
         p.actionTimer = Math.max(0, p.actionTimer - dt);
@@ -675,9 +743,18 @@ export class GameEngine {
     // Update ball
     updateBall(this.ball, this.players, dt, this.makeBallCallbacks());
 
-    // Fire trail particles on blazing ball / Gamebreaker carrier
-    if (this.ball.isFire || (this.gbActiveTeam !== -1 && this.ball.carrierIndex >= 0 && this.players[this.ball.carrierIndex].team === this.gbActiveTeam)) {
-      this.effects.emitFireTrail(this.ball.x, this.ball.y, this.ball.z, 2, this.gbActiveTeam === 1);
+    // Keep ball blazing when held by an ON FIRE player or Gamebreaker squad!
+    const activeCarrier = this.ball.carrierIndex >= 0 ? this.players[this.ball.carrierIndex] : null;
+    if (activeCarrier && (activeCarrier.isOnFire || this.gbActiveTeam === activeCarrier.team)) {
+      this.ball.isFire = true;
+    }
+
+    // Fire trail particles on blazing ball / Gamebreaker / ON FIRE carrier
+    if (
+      this.ball.isFire ||
+      (activeCarrier && (activeCarrier.isOnFire || this.gbActiveTeam === activeCarrier.team))
+    ) {
+      this.effects.emitFireTrail(this.ball.x, this.ball.y, this.ball.z, 2, this.ball.lastTouchTeam === 1);
     }
 
     // Alley-oop catch press check for user!
@@ -703,7 +780,7 @@ export class GameEngine {
       return;
     }
 
-    // Trigger Gamebreaker with G / Enter!
+    // Trigger Gamebreaker with G / Enter / S!
     if (input.gamebreakerPressed && this.gbMeter[0] >= 100 && this.possession === 0) {
       this.activateGamebreaker(0);
       return;
@@ -732,11 +809,11 @@ export class GameEngine {
     }
 
     // Movement
-    const speedBase = 4.6 + (p.profile.ratings.speed - 70) * 0.055;
-    const gbBonus = this.gbActiveTeam === p.team ? 1.18 : 1.0;
-    const canSprint = input.turbo && p.turbo > 4;
+    const speedBase = 4.9 + (p.profile.ratings.speed - 70) * 0.055;
+    const hotBonus = p.isOnFire || this.gbActiveTeam === p.team ? 1.2 : 1.0;
+    const canSprint = input.turbo && (p.turbo > 4 || p.isOnFire);
     p.isSprinting = canSprint && (Math.abs(input.moveX) > 0.1 || Math.abs(input.moveZ) > 0.1);
-    const speed = speedBase * (p.isSprinting ? 1.44 : 1.0) * gbBonus;
+    const speed = speedBase * (p.isSprinting ? 1.46 : 1.0) * hotBonus;
 
     const targetVx = input.moveX * speed;
     const targetVz = input.moveZ * speed * 0.85;
@@ -746,7 +823,9 @@ export class GameEngine {
     p.x += p.vx * dt;
     p.z += p.vz * dt;
 
-    if (p.isSprinting) {
+    if (p.isOnFire) {
+      p.turbo = 100;
+    } else if (p.isSprinting) {
       p.turbo = Math.max(0, p.turbo - dt * 24);
     } else {
       p.turbo = Math.min(100, p.turbo + dt * 16);
@@ -771,11 +850,11 @@ export class GameEngine {
       }
 
       if (input.passPressed) {
-        const mates = this.players.filter((m) => m.team === 0 && m.index !== p.index);
+        const mates = this.players.filter((m) => m.active && m.team === 0 && m.index !== p.index);
         mates.sort((a, b) => b.x - a.x);
         const target = mates[0];
         if (target) {
-          const isOop = input.turbo && Math.hypot(attackHoopX - target.x, target.z) < 7.6;
+          const isOop = input.turbo && Math.hypot(attackHoopX - target.x, target.z) < 7.8;
           launchPass(this.ball, p, target, isOop);
           if (isOop) {
             this.userControlIndex = target.index;
@@ -794,8 +873,9 @@ export class GameEngine {
       }
 
       if (input.shootJustPressed && p.y <= 0.05) {
-        const dunkRange = p.isSprinting ? 5.6 : 4.5;
-        if (distToHoop <= dunkRange && p.x > 4.2) {
+        // NBA Jam free-throw-line soaring dunk launch range!
+        const dunkRange = p.isSprinting || p.isOnFire ? 6.2 : 4.8;
+        if (distToHoop <= dunkRange && p.x > 3.6) {
           this.startDunk(p, attackHoopX, false);
         } else {
           p.action = 'gather';
@@ -806,17 +886,17 @@ export class GameEngine {
           p.shotReleased = false;
           this.shotMeter.visible = true;
           this.shotMeter.sweetCenter = p.shotSweetSpot;
-          this.shotMeter.sweetWidth = p.profile.ratings.shot >= 90 ? 0.18 : 0.14;
+          this.shotMeter.sweetWidth = p.isOnFire ? 0.24 : p.profile.ratings.shot >= 90 ? 0.18 : 0.14;
         }
       }
       return;
     }
 
-    // DEFENSE actions
+    // DEFENSE actions (Turbo + Trick/Steal = classic NBA Jam HARD SHOVE!)
     if (input.shootJustPressed && p.y <= 0.05) {
       this.startBlockJump(p);
     } else if (input.trickPressed && p.stealCooldown <= 0) {
-      this.performStealAttempt(p);
+      this.performStealAttempt(p, input.turbo);
     }
   }
 
@@ -976,32 +1056,45 @@ export class GameEngine {
 
   private startDunk(p: PlayerState, targetHoopX: number, fromOop: boolean): void {
     p.action = 'dunk';
-    p.actionDuration = fromOop ? 0.52 : 0.62;
-    p.actionTimer = p.actionDuration;
     p.dunkStartX = p.x;
     p.dunkStartZ = p.z;
     p.dunkTargetHoopX = targetHoopX;
-    p.dunkPeakY = fromOop ? 2.45 : 2.15;
     p.dunkScored = false;
     p.facing = targetHoopX >= p.x ? 1 : -1;
+
+    const isHot = p.isOnFire || this.gbActiveTeam === p.team;
     p.dunkStyle =
       this.gbActiveTeam === p.team
         ? 'gamebreaker'
-        : fromOop
-          ? 'selfOop'
-          : DUNK_STYLES[Math.floor(Math.random() * DUNK_STYLES.length)];
+        : p.isOnFire
+          ? Math.random() > 0.45
+            ? 'backboardShatter'
+            : 'frontFlip'
+          : fromOop
+            ? 'selfOop'
+            : DUNK_STYLES[Math.floor(Math.random() * DUNK_STYLES.length)];
+
+    const isMega =
+      p.dunkStyle === 'frontFlip' ||
+      p.dunkStyle === 'backboardShatter' ||
+      p.dunkStyle === 'gamebreaker' ||
+      isHot;
+    p.actionDuration = isMega ? 0.72 : fromOop ? 0.56 : 0.64;
+    p.actionTimer = p.actionDuration;
+    p.dunkPeakY = isMega ? 3.15 : fromOop ? 2.65 : 2.35;
 
     this.ball.mode = 'DUNK';
     this.ball.carrierIndex = p.index;
     this.ball.lastTouchTeam = p.team;
     this.ball.lastTouchIndex = p.index;
-    this.ball.isFire = this.gbActiveTeam === p.team || fromOop;
+    this.ball.isFire = isHot || fromOop || isMega;
     this.sound.playSqueak();
     this.effects.emitSkidMark(p.x, p.z, p.facing);
-    this.effects.emitFootDust(p.x, p.z, p.vx, 5);
+    this.effects.emitFootDust(p.x, p.z, p.vx, 6);
   }
 
   private updateDunkFlight(p: PlayerState, dt: number): void {
+    void dt;
     const t = Math.min(1, 1 - p.actionTimer / p.actionDuration);
     const rimLandingX = p.dunkTargetHoopX + (p.dunkTargetHoopX > 0 ? -0.45 : 0.45);
     p.x = p.dunkStartX + (rimLandingX - p.dunkStartX) * Math.min(1, t * 1.08);
@@ -1011,29 +1104,56 @@ export class GameEngine {
     if (!p.dunkScored && t >= 0.78) {
       p.dunkScored = true;
       const isGB = this.gbActiveTeam === p.team;
+      const isShatter = p.dunkStyle === 'backboardShatter' || (p.isOnFire && p.dunkStyle === 'frontFlip');
       const side: -1 | 1 = p.dunkTargetHoopX >= 0 ? 1 : -1;
-      this.triggerHoopRim(side, isGB ? 1.55 : 1.15);
-      this.effects.emitDunkBurst(p.dunkTargetHoopX, RIM_Y, 0, isGB);
-      this.sound.playDunkBoom(isGB);
-      this.hitStopTimer = isGB ? 0.085 : 0.055;
-      this.shakeMag = isGB ? 14 : 9;
+      const hoop = side < 0 ? this.leftHoop : this.rightHoop;
+      this.triggerHoopRim(side, isGB || isShatter ? 1.85 : 1.25);
+
+      if (isShatter) {
+        this.effects.emitGlassShatter(p.dunkTargetHoopX, RIM_Y + 0.35, 0);
+        this.sound.playGlassShatter();
+      } else {
+        this.effects.emitDunkBurst(p.dunkTargetHoopX, RIM_Y, 0, isGB || p.isOnFire);
+        this.sound.playDunkBoom(isGB || p.isOnFire);
+      }
+
+      if (p.isOnFire || isGB || isShatter) {
+        hoop.fireTimer = 5.5;
+      }
+
+      this.hitStopTimer = isGB || isShatter ? 0.095 : 0.06;
+      this.shakeMag = isGB || isShatter ? 16 : 10;
       this.crowdHype = 1.0;
       this.stats.dunks[p.team] += 1;
 
       const label =
         isGB
           ? 'GAMEBREAKER SLAM!'
-          : p.dunkStyle === 'windmill'
-            ? 'WINDMILL!'
-            : p.dunkStyle === 'spin360'
-              ? '360° SLAM!'
-              : p.dunkStyle === 'betweenLegs'
-                ? 'BETWEEN THE LEGS!'
-                : p.dunkStyle === 'selfOop'
-                  ? 'ALLEY-OOP!'
-                  : 'TOMAHAWK!';
+          : p.dunkStyle === 'backboardShatter'
+            ? 'BOOMSHAKALAKA!'
+            : p.dunkStyle === 'frontFlip'
+              ? 'HELICOPTER JAM!'
+              : p.dunkStyle === 'windmill'
+                ? 'WINDMILL!'
+                : p.dunkStyle === 'spin360'
+                  ? '360° MONSTER JAM!'
+                  : p.dunkStyle === 'betweenLegs'
+                    ? 'BETWEEN THE LEGS!'
+                    : p.dunkStyle === 'selfOop'
+                      ? 'ALLEY-OOP!'
+                      : 'TOMAHAWK!';
 
-      this.handleBucketScored(p.team, 1, isGB, p.dunkTargetHoopX, label);
+      if (this.phase === 'PLAYING') {
+        if (p.dunkStyle === 'backboardShatter' || isGB) {
+          this.sound.speakAnnouncer('Boomshakalaka!', true);
+        } else if (p.dunkStyle === 'frontFlip') {
+          this.sound.speakAnnouncer('Monster jam!');
+        } else if (Math.random() < 0.65) {
+          this.sound.speakAnnouncer('Boomshakalaka!');
+        }
+      }
+
+      this.handleBucketScored(p.team, 1, isGB, p.dunkTargetHoopX, label, p.index);
     }
 
     if (p.actionTimer <= 0) {
@@ -1048,7 +1168,7 @@ export class GameEngine {
     const err = Math.abs(p.shotCharge - p.shotSweetSpot);
     const contest = this.nearestDefenderDist(p);
     const isGB = this.gbActiveTeam === p.team;
-    const chance = computeShotMakeChance(err, contest, p.profile.ratings.shot, isThree, isGB);
+    const chance = computeShotMakeChance(err, contest, p.profile.ratings.shot, isThree, isGB || p.isOnFire);
     const willMake = Math.random() < chance;
 
     this.shotMeter.visible = false;
@@ -1058,7 +1178,7 @@ export class GameEngine {
     else if (p.shotCharge < p.shotSweetSpot) this.shotMeter.feedback = 'EARLY';
     else this.shotMeter.feedback = 'LATE';
 
-    launchShot(this.ball, p, targetHoopX, willMake, isThree ? 2 : 1, isGB, 1 - err * 2);
+    launchShot(this.ball, p, targetHoopX, willMake, isThree ? 2 : 1, isGB || p.isOnFire, 1 - err * 2);
     this.sound.playSqueak();
     this.effects.emitFootDust(p.x, p.z, p.vx, 3);
   }
@@ -1071,20 +1191,62 @@ export class GameEngine {
     this.effects.emitFootDust(p.x, p.z, p.vx, 4);
   }
 
-  private performStealAttempt(p: PlayerState): void {
-    p.action = 'steal';
-    p.actionTimer = 0.28;
-    p.actionDuration = 0.28;
-    p.stealCooldown = 0.7;
+  private performStealAttempt(p: PlayerState, isShove = false): void {
+    p.action = isShove ? 'shove' : 'steal';
+    p.actionTimer = isShove ? 0.34 : 0.28;
+    p.actionDuration = isShove ? 0.34 : 0.28;
+    p.stealCooldown = isShove ? 0.65 : 0.7;
     this.effects.emitSkidMark(p.x, p.z, p.facing);
 
     const oppTeam: 0 | 1 = p.team === 0 ? 1 : 0;
-    const carrier = this.players.find((o) => o.team === oppTeam && o.hasBall);
+
+    // Classic NBA Jam HARD SHOVE (Turbo + Trick/Steal on defense): sends nearby opponent flying with zero fouls!
+    if (isShove) {
+      let victim: PlayerState | null = null;
+      let bestDist = 2.05;
+      for (const o of this.players) {
+        if (!o.active || o.team !== oppTeam || o.action === 'dunk' || o.action === 'stumble') continue;
+        const d = Math.hypot(o.x - p.x, o.z - p.z);
+        if (d < bestDist) {
+          bestDist = d;
+          victim = o;
+        }
+      }
+      if (victim) {
+        const pushDir = victim.x >= p.x ? 1 : -1;
+        p.facing = pushDir;
+        victim.action = 'stumble';
+        victim.stumbleTimer = 1.45;
+        victim.vx = pushDir * 6.8;
+        victim.vz = (victim.z - p.z) * 2.2;
+        this.effects.emitShoveImpact(victim.x, 1.35, victim.z);
+        this.sound.playShove();
+        this.hitStopTimer = 0.055;
+        this.shakeMag = 7;
+        if (victim.hasBall) {
+          this.stats.steals[p.team] += 1;
+          setBallLoose(this.ball, this.players, pushDir * 3.8, 3.6, (Math.random() - 0.5) * 2.4, 0.22);
+          if (this.gbActiveTeam === oppTeam) this.endGamebreaker();
+          if (oppTeam === 0) this.wipePendingTricks();
+        }
+        if (this.phase === 'PLAYING') {
+          this.triggerCallout('SHOVED!', 'NO FOULS ON THE BLACKTOP!', p.team === 0 ? 'gold' : 'crimson', 1.0, {
+            x: victim.x,
+            y: 2.3,
+            z: victim.z,
+          });
+          this.sound.speakAnnouncer('Get out of here!');
+        }
+      }
+      return;
+    }
+
+    const carrier = this.players.find((o) => o.active && o.team === oppTeam && o.hasBall);
     if (!carrier || carrier.action === 'dunk') return;
 
     const d = Math.hypot(carrier.x - p.x, carrier.z - p.z);
     if (d < 1.65) {
-      const chance = 0.34 + (p.profile.ratings.speed - 75) * 0.008;
+      const chance = 0.36 + (p.profile.ratings.speed - 75) * 0.008;
       if (Math.random() < chance) {
         carrier.hasBall = false;
         this.stats.steals[p.team] += 1;
@@ -1096,6 +1258,7 @@ export class GameEngine {
         this.ball.carrierIndex = p.index;
         this.ball.lastTouchTeam = p.team;
         this.ball.lastTouchIndex = p.index;
+        this.ball.isFire = p.isOnFire || this.gbActiveTeam === p.team;
         if (this.gbActiveTeam === oppTeam) this.endGamebreaker();
         if (p.team === 0) {
           this.userControlIndex = p.index;
@@ -1118,10 +1281,10 @@ export class GameEngine {
     const shooterTeam = this.ball.lastTouchTeam;
     const oppTeam: 0 | 1 = shooterTeam === 0 ? 1 : 0;
     for (const def of this.players) {
-      if (def.team !== oppTeam || def.action !== 'block' || def.y < 0.35) continue;
+      if (!def.active || def.team !== oppTeam || def.action !== 'block' || def.y < 0.35) continue;
       const d = Math.hypot(def.x - this.ball.x, def.z - this.ball.z);
       const dy = Math.abs(def.y + 2.2 - this.ball.y);
-      if (d < 1.25 && dy < 1.15 && Math.random() < 0.55) {
+      if (d < 1.35 && dy < 1.25 && Math.random() < 0.58) {
         // MONSTER BLOCK!
         const dir = def.team === 0 ? 1 : -1;
         setBallLoose(this.ball, this.players, dir * 5.2, 4.2, (Math.random() - 0.5) * 3.5, 0.26);
@@ -1134,12 +1297,15 @@ export class GameEngine {
         if (this.gbActiveTeam === shooterTeam) this.endGamebreaker();
         if (shooterTeam === 0) this.wipePendingTricks();
         this.triggerCallout(
-          "DINNER'S SERVED!",
+          'REJECTED!',
           `${def.profile.name} SWAT!`,
           def.team === 0 ? 'gold' : 'crimson',
           1.3,
           { x: def.x, y: 2.9, z: def.z },
         );
+        if (this.phase === 'PLAYING') {
+          this.sound.speakAnnouncer('Rejected!', true);
+        }
         break;
       }
     }
@@ -1253,6 +1419,7 @@ export class GameEngine {
     isGB: boolean,
     hoopX: number,
     customTitle?: string,
+    scorerIndex?: number,
   ): void {
     if (this.phase === 'TITLE') {
       this.effects.emitSwish(hoopX, RIM_Y - 0.15, 0);
@@ -1268,6 +1435,47 @@ export class GameEngine {
 
     if (basePoints >= 2) this.stats.twos[team] += 1;
 
+    // Classic NBA JAM "HE'S HEATING UP!" (2 in a row) -> "HE'S ON FIRE!" (3 in a row) streak tracker!
+    const sIdx = scorerIndex ?? this.ball.lastTouchIndex;
+    const scorer = sIdx >= 0 ? this.players[sIdx] : null;
+    let streakHeadline: string | null = null;
+    let streakSub = '';
+    for (const pl of this.players) {
+      if (pl.team !== team) {
+        // Opponent scoring immediately extinguishes the other team's fire!
+        pl.streakCount = 0;
+        pl.isHeatingUp = false;
+        pl.isOnFire = false;
+      } else if (scorer && pl.index !== scorer.index) {
+        pl.streakCount = 0;
+        pl.isHeatingUp = false;
+        pl.isOnFire = false;
+      }
+    }
+    if (scorer && scorer.team === team) {
+      scorer.streakCount += 1;
+      if (scorer.streakCount === 2) {
+        scorer.isHeatingUp = true;
+        scorer.isOnFire = false;
+        streakHeadline = "HE'S HEATING UP!";
+        streakSub = `${scorer.profile.name} · 2 STRAIGHT!`;
+        this.sound.speakAnnouncer("He's heating up!", true);
+      } else if (scorer.streakCount >= 3) {
+        const justIgnited = !scorer.isOnFire;
+        scorer.isHeatingUp = false;
+        scorer.isOnFire = true;
+        const hoop = hoopX >= 0 ? this.rightHoop : this.leftHoop;
+        hoop.fireTimer = 6.0;
+        if (justIgnited) {
+          streakHeadline = "HE'S ON FIRE!";
+          streakSub = `${scorer.profile.name} · UNLIMITED TURBO!`;
+          this.sound.playOnFire();
+          this.sound.speakAnnouncer("He's on fire!", true);
+          this.effects.triggerFlash('#FF6B1A', 0.24);
+        }
+      }
+    }
+
     // Cash pending trick points into Gamebreaker meter!
     if (team === 0) {
       this.gbMeter[0] = addGamebreakerFill(this.gbMeter[0], this.pendingTrickPoints, delta.add);
@@ -1277,21 +1485,28 @@ export class GameEngine {
     }
 
     if (isGB) {
+      const hoop = hoopX >= 0 ? this.rightHoop : this.leftHoop;
+      hoop.fireTimer = 5.5;
       this.endGamebreaker();
     }
 
+    if (!streakHeadline && !customTitle && basePoints >= 2) {
+      this.sound.speakAnnouncer('From downtown!');
+    }
+
     const subtitle =
-      delta.subtract > 0
+      streakSub ||
+      (delta.subtract > 0
         ? `+${delta.add} / -${delta.subtract} SWING!`
         : basePoints >= 2
           ? 'FROM DOWNTOWN (+2)'
-          : `+${delta.add} PT`;
+          : `+${delta.add} PT`);
 
     this.triggerCallout(
-      customTitle || (basePoints >= 2 ? 'SPLASH!' : 'BUCKET!'),
+      streakHeadline || customTitle || (basePoints >= 2 ? 'FROM DOWNTOWN!' : 'BUCKET!'),
       subtitle,
       team === 0 ? 'gold' : 'crimson',
-      1.35,
+      streakHeadline ? 1.65 : 1.35,
       { x: hoopX, y: RIM_Y + 0.5, z: 0 },
     );
 
@@ -1316,6 +1531,7 @@ export class GameEngine {
         this.ball.carrierIndex = receiver.index;
         this.ball.lastTouchTeam = receiver.team;
         this.ball.lastTouchIndex = receiver.index;
+        this.ball.isFire = receiver.isOnFire || this.gbActiveTeam === receiver.team;
         if (isAlleyOop) {
           const attackHoopX = receiver.team === 0 ? HOOP_X : -HOOP_X;
           const canSlam =
@@ -1338,7 +1554,7 @@ export class GameEngine {
         if (scored) {
           this.sound.playSwish();
           this.crowdHype = Math.max(this.crowdHype, value >= 2 ? 0.9 : 0.65);
-          this.handleBucketScored(team, value, isGB, rimX);
+          this.handleBucketScored(team, value, isGB, rimX, undefined, this.ball.lastTouchIndex);
         } else {
           this.sound.playRimClang();
           if (team === 0 && this.gbActiveTeam === 0) this.endGamebreaker();
@@ -1352,6 +1568,7 @@ export class GameEngine {
         this.ball.carrierIndex = player.index;
         this.ball.lastTouchTeam = player.team;
         this.ball.lastTouchIndex = player.index;
+        this.ball.isFire = player.isOnFire || this.gbActiveTeam === player.team;
         if (player.team === 0 && this.phase === 'PLAYING') {
           this.userControlIndex = player.index;
         }
@@ -1367,7 +1584,7 @@ export class GameEngine {
     const oppTeam: 0 | 1 = shooter.team === 0 ? 1 : 0;
     let best = 99;
     for (const p of this.players) {
-      if (p.team !== oppTeam || p.action === 'stumble') continue;
+      if (!p.active || p.team !== oppTeam || p.action === 'stumble') continue;
       best = Math.min(best, Math.hypot(p.x - shooter.x, p.z - shooter.z));
     }
     return best;
@@ -1375,7 +1592,7 @@ export class GameEngine {
 
   private switchDefender(): void {
     const user = this.players[this.userControlIndex];
-    const team0 = this.players.filter((p) => p.team === 0 && p.index !== user.index);
+    const team0 = this.players.filter((p) => p.active && p.team === 0 && p.index !== user.index);
     const ballPos = { x: this.ball.x, z: this.ball.z };
     team0.sort(
       (a, b) =>
@@ -1397,25 +1614,37 @@ export class GameEngine {
       }
       h.netWave *= Math.pow(0.08, dt);
       h.backboardShake *= Math.pow(0.02, dt);
+      if (h.fireTimer > 0) {
+        h.fireTimer = Math.max(0, h.fireTimer - dt);
+      }
     }
   }
 
   private updateCamera(rawDt: number): void {
+    // Classic NBA Jam zoomed-in fast-break camera with smooth left-to-right panning!
+    const lookAhead = this.possession === 0 ? 1.5 : -1.5;
     const targetX =
       this.phase === 'TITLE'
-        ? Math.sin(this.simTime * 0.25) * 1.4
-        : Math.max(-2.6, Math.min(2.6, this.ball.x * 0.28));
+        ? Math.sin(this.simTime * 0.28) * 3.8
+        : Math.max(-7.2, Math.min(7.2, this.ball.x * 0.72 + lookAhead));
     const targetZoom =
-      this.phase === 'GAMEBREAKER_L2'
-        ? 1.15
-        : this.ball.mode === 'DUNK'
-          ? 1.1
-          : 1.05;
-    const focusY = this.ball.mode === 'DUNK' || this.phase === 'GAMEBREAKER_L2' ? Math.min(1.4, this.ball.y * 0.45) : 0;
+      this.phase === 'TITLE'
+        ? 1.24
+        : this.phase === 'GAMEBREAKER_L2'
+          ? 1.56
+          : this.ball.mode === 'DUNK'
+            ? 1.52
+            : 1.40;
+    const focusY =
+      this.ball.mode === 'DUNK' || this.phase === 'GAMEBREAKER_L2'
+        ? Math.min(2.6, this.ball.y * 0.72)
+        : this.ball.mode === 'SHOT'
+          ? Math.min(1.4, Math.max(0, this.ball.y - 2.0) * 0.45)
+          : 0;
 
-    this.proj.camX += (targetX - this.proj.camX) * Math.min(1, rawDt * 4.2);
-    this.proj.camZoom += (targetZoom - this.proj.camZoom) * Math.min(1, rawDt * 4.8);
-    this.proj.camFocusY += (focusY - this.proj.camFocusY) * Math.min(1, rawDt * 4.8);
+    this.proj.camX += (targetX - this.proj.camX) * Math.min(1, rawDt * 4.8);
+    this.proj.camZoom += (targetZoom - this.proj.camZoom) * Math.min(1, rawDt * 4.6);
+    this.proj.camFocusY += (focusY - this.proj.camFocusY) * Math.min(1, rawDt * 5.2);
     this.proj.shakeX = (Math.random() - 0.5) * this.shakeMag * 1.6;
     this.proj.shakeY = (Math.random() - 0.5) * this.shakeMag * 1.6;
   }
@@ -1478,15 +1707,26 @@ export class GameEngine {
     drawHoopBack(ctx, theme, this.proj, -1, this.leftHoop, this.assets);
     drawHoopBack(ctx, theme, this.proj, 1, this.rightHoop, this.assets);
 
-    // 5. Depth-sorted 116-frame cel-shaded 3D-mocap players + live 3D-hand-tracked basketball
+    // 5. Depth-sorted 116-frame cel-shaded 3D-mocap players (+ Big Head Mode) + live 3D-hand-tracked basketball
     type DrawItem = { z: number; draw: () => void };
     const items: DrawItem[] = [];
     for (const p of this.players) {
+      if (!p.active) continue;
       const onDefense = this.possession !== p.team;
       items.push({
         z: p.z,
         draw: () =>
-          drawPlayer(ctx, theme, this.proj, p, this.simTime, this.gbActiveTeam === p.team, this.assets, onDefense),
+          drawPlayer(
+            ctx,
+            theme,
+            this.proj,
+            p,
+            this.simTime,
+            this.gbActiveTeam === p.team,
+            this.assets,
+            onDefense,
+            this.bigHeadMode,
+          ),
       });
     }
 
@@ -1557,7 +1797,7 @@ export class GameEngine {
     items.sort((a, b) => a.z - b.z);
     for (const item of items) item.draw();
 
-    // 6. Split Hoops Front (ball drops inside metallic chain-link / nylon net!)
+    // 6. Split Hoops Front (ball drops inside metallic chain-link / nylon net + burning flames!)
     drawHoopFront(ctx, theme, this.proj, -1, this.leftHoop, this.assets);
     drawHoopFront(ctx, theme, this.proj, 1, this.rightHoop, this.assets);
 
@@ -1575,11 +1815,14 @@ export class GameEngine {
   private pushSnapshot(force: boolean): void {
     void force;
     const ctrl = this.players[this.userControlIndex] || this.players[1];
+    const firePlayer = this.players.find((p) => p.active && p.isOnFire) ?? null;
     this.onSnapshot({
       phase: this.phase,
       courtId: this.courtId,
       difficulty: this.difficulty,
       gameMode: this.gameMode,
+      squadSize: this.squadSize,
+      bigHeadMode: this.bigHeadMode,
       controlPreset: this.input.getPreset(),
       targetScore: this.getTargetScore(),
       audioMuted: this.sound.isMuted,
@@ -1590,6 +1833,8 @@ export class GameEngine {
       gbActiveTeam: this.gbActiveTeam,
       gbActiveLevel: this.gbActiveLevel,
       gbTimer: this.gbTimer,
+      firePlayerName: firePlayer ? firePlayer.profile.name : '',
+      fireTeam: firePlayer ? firePlayer.team : -1,
       pendingTrickPoints: this.pendingTrickPoints,
       trickMultiplier: this.trickMultiplier,
       trickComboLabel: this.trickComboLabel,
@@ -1602,6 +1847,9 @@ export class GameEngine {
         hasBall: ctrl.hasBall,
         onOffense: this.possession === 0,
         inOopWindow: this.ball.mode === 'ALLEY_OOP' && this.ball.oopCatchWindowOpen,
+        streakCount: ctrl.streakCount,
+        isHeatingUp: ctrl.isHeatingUp,
+        isOnFire: ctrl.isOnFire,
       },
       callout: this.callout ? { ...this.callout } : null,
       shotMeter: { ...this.shotMeter },

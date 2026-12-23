@@ -192,20 +192,31 @@ export function drawCourtBackground(
     ctx.scale(zoom, zoom);
     ctx.drawImage(courtImg, -VW * 0.5, -VH * 0.5, VW, VH);
 
-    // Subtle pulsing floodlight bloom flares aligned to the painted light towers
-    const flareAlpha = (theme.hasSkyscrapers ? 0.2 : 0.14) + Math.sin(time * 2.1) * 0.025 + crowdHype * 0.06;
-    const flares: Array<[number, number, number]> = [
-      [-515, -295, 115],
-      [0, -280, 128],
-      [505, -295, 115],
-    ];
+    // Subtle pulsing floodlight / arena spotlight flares
+    const flareAlpha =
+      (theme.id === 'arena' ? 0.16 : theme.hasSkyscrapers ? 0.2 : 0.14) +
+      Math.sin(time * 2.1) * 0.025 +
+      crowdHype * 0.06;
+    const flares: Array<[number, number, number]> =
+      theme.id === 'arena'
+        ? [
+            [-470, -310, 120],
+            [-205, -295, 110],
+            [205, -295, 110],
+            [470, -310, 120],
+          ]
+        : [
+            [-515, -295, 115],
+            [0, -280, 128],
+            [505, -295, 115],
+          ];
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     for (const [fx, fy, fr] of flares) {
       const g = ctx.createRadialGradient(fx, fy, 4, fx, fy, fr);
-      if (theme.hasSkyscrapers) {
-        g.addColorStop(0, `rgba(218, 240, 255, ${flareAlpha})`);
-        g.addColorStop(0.5, `rgba(96, 175, 245, ${flareAlpha * 0.35})`);
+      if (theme.hasSkyscrapers || theme.id === 'arena') {
+        g.addColorStop(0, `rgba(230, 242, 255, ${flareAlpha})`);
+        g.addColorStop(0.5, `rgba(255, 200, 115, ${flareAlpha * 0.35})`);
         g.addColorStop(1, 'rgba(56, 189, 248, 0)');
       } else {
         g.addColorStop(0, `rgba(255, 242, 198, ${flareAlpha})`);
@@ -377,6 +388,47 @@ export function drawHoopFront(
       ctx.fill();
     }
     ctx.restore();
+
+    // NBA JAM BURNING NET! Blazing flames engulfing the hoop after an ON FIRE / Gamebreaker bucket
+    if (hoop.fireTimer > 0) {
+      const intensity = Math.min(1, hoop.fireTimer / 1.2);
+      const t = performance.now() * 0.012;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = intensity * 0.88;
+      const fireGrad = ctx.createRadialGradient(
+        g.rimCX,
+        g.rimY + 14 * g.sc,
+        4 * g.sc,
+        g.rimCX,
+        g.rimY + 14 * g.sc,
+        46 * g.sc,
+      );
+      fireGrad.addColorStop(0, 'rgba(255, 248, 165, 0.92)');
+      fireGrad.addColorStop(0.45, 'rgba(255, 118, 22, 0.65)');
+      fireGrad.addColorStop(1, 'rgba(220, 30, 10, 0)');
+      ctx.fillStyle = fireGrad;
+      ctx.beginPath();
+      ctx.arc(g.rimCX, g.rimY + 14 * g.sc, 46 * g.sc, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Flickering flame tongues rising around the rim & net!
+      for (let i = 0; i < 7; i++) {
+        const u = (i - 3) / 3.2;
+        const fx = g.rimCX + u * g.rimRx * 1.05 + Math.sin(t * 1.7 + i * 2.1) * 3 * g.sc;
+        const baseFY = g.rimY + (8 + Math.abs(u) * 14) * g.sc;
+        const fh = (18 + Math.sin(t * 2.4 + i * 1.9) * 9 + (1 - Math.abs(u)) * 10) * g.sc;
+        const fw = (7 + (1 - Math.abs(u)) * 4) * g.sc;
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255, 224, 96, 0.88)' : 'rgba(255, 96, 20, 0.85)';
+        ctx.beginPath();
+        ctx.moveTo(fx - fw, baseFY);
+        ctx.quadraticCurveTo(fx - fw * 0.3, baseFY - fh * 0.6, fx, baseFY - fh);
+        ctx.quadraticCurveTo(fx + fw * 0.3, baseFY - fh * 0.6, fx + fw, baseFY);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    }
     return;
   }
 

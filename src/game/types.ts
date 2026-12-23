@@ -14,9 +14,10 @@ export const BALL_RADIUS = 0.145;
 
 export const GRAVITY = 21.5;
 
-export type CourtId = 'rucker' | 'venice' | 'rooftop';
+export type CourtId = 'arena' | 'rucker' | 'venice' | 'rooftop';
 export type Difficulty = 'rookie' | 'street' | 'legend';
 export type GameMode = 'pickup11' | 'street21';
+export type SquadSize = 2 | 3;
 export type ControlPreset = 'arcade' | 'wasdMouse' | 'compactWasd';
 export type HairStyle = 'afro' | 'cornrows' | 'headband' | 'fade' | 'buzz';
 
@@ -34,6 +35,8 @@ export type DunkStyle =
   | 'windmill'
   | 'betweenLegs'
   | 'selfOop'
+  | 'frontFlip'
+  | 'backboardShatter'
   | 'gamebreaker';
 
 export type PlayerAction =
@@ -47,6 +50,7 @@ export type PlayerAction =
   | 'pass'
   | 'block'
   | 'steal'
+  | 'shove'
   | 'stumble'
   | 'celebrate'
   | 'oopCatch'
@@ -139,6 +143,10 @@ export interface PlayerState {
   isPassTarget: boolean;
   inGamebreakerAura: boolean;
   highlightTimer: number;
+  streakCount: number;
+  isHeatingUp: boolean;
+  isOnFire: boolean;
+  active: boolean;
 }
 
 export interface BallState {
@@ -181,6 +189,7 @@ export interface HoopVisualState {
   netWave: number;
   netDir: number;
   backboardShake: number;
+  fireTimer: number;
 }
 
 export interface CourtTheme {
@@ -254,6 +263,8 @@ export interface GameSnapshot {
   courtId: CourtId;
   difficulty: Difficulty;
   gameMode: GameMode;
+  squadSize: SquadSize;
+  bigHeadMode: boolean;
   controlPreset: ControlPreset;
   targetScore: number;
   audioMuted: boolean;
@@ -264,6 +275,8 @@ export interface GameSnapshot {
   gbActiveTeam: -1 | 0 | 1;
   gbActiveLevel: 0 | 1 | 2;
   gbTimer: number;
+  firePlayerName: string;
+  fireTeam: -1 | 0 | 1;
   pendingTrickPoints: number;
   trickMultiplier: number;
   trickComboLabel: string;
@@ -276,6 +289,9 @@ export interface GameSnapshot {
     hasBall: boolean;
     onOffense: boolean;
     inOopWindow: boolean;
+    streakCount: number;
+    isHeatingUp: boolean;
+    isOnFire: boolean;
   };
   callout: CalloutEvent | null;
   shotMeter: ShotMeterHUD;

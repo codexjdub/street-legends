@@ -209,6 +209,49 @@ export class EffectsRenderer {
     }
   }
 
+  emitGlassShatter(wx: number, wy: number, wz: number): void {
+    this.spawnShockwave(wx, wz, 5.2, '#7DD3FC');
+    for (let i = 0; i < 36; i++) {
+      const a = (i / 36) * Math.PI * 2;
+      const sp = 2.4 + Math.random() * 4.8;
+      this.spawnParticle(
+        wx + (Math.random() - 0.5) * 0.3,
+        wy + (Math.random() - 0.5) * 0.5,
+        wz + (Math.random() - 0.5) * 0.3,
+        Math.cos(a) * sp,
+        1.2 + Math.random() * 4.5,
+        Math.sin(a) * sp * 0.6,
+        0.65 + Math.random() * 0.35,
+        8 + Math.random() * 6,
+        i % 3 === 0 ? '#FFFFFF' : i % 2 === 0 ? '#BAE6FD' : '#38BDF8',
+        'spark',
+      );
+    }
+    this.flashTimer = 0.22;
+    this.flashColor = '#E0F2FE';
+  }
+
+  emitShoveImpact(wx: number, wy: number, wz: number): void {
+    this.spawnShockwave(wx, wz, 2.2, '#FF5964');
+    for (let i = 0; i < 14; i++) {
+      const a = (i / 14) * Math.PI * 2;
+      this.spawnParticle(
+        wx,
+        wy,
+        wz,
+        Math.cos(a) * (2.2 + Math.random() * 2.5),
+        1.4 + Math.random() * 2.2,
+        Math.sin(a) * 1.5,
+        0.36,
+        9,
+        i % 2 === 0 ? '#FFE066' : '#FF5964',
+        i % 3 === 0 ? 'star' : 'spark',
+      );
+    }
+    this.flashTimer = 0.07;
+    this.flashColor = '#FFE066';
+  }
+
   emitSkidMark(wx: number, wz: number, dir: number): void {
     const slot = this.skidMarks.find((m) => !m.active);
     if (!slot) return;

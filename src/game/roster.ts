@@ -175,6 +175,37 @@ export const ROSTER: PlayerProfile[] = [
 ];
 
 export const COURTS: Record<CourtId, CourtTheme> = {
+  arena: {
+    id: 'arena',
+    name: 'JAM ARENA',
+    city: 'PRIME TIME',
+    subtitle: 'Pro Hardwood',
+    skyTop: '#0E1220',
+    skyMid: '#1D253C',
+    skyHorizon: '#3B2834',
+    sunColor: '#FFF3C4',
+    sunRingColor: 'rgba(255, 240, 185, 0.32)',
+    courtBase: '#C88D48',
+    courtShade: '#A96E30',
+    apronColor: '#8B1E28',
+    keyColor: '#B82936',
+    keyAccent: '#F5A623',
+    lineColor: '#FFFDF8',
+    centerColor: '#F5A623',
+    centerLabel: 'JAM',
+    inkColor: '#0B0C12',
+    rimColor: '#F25C1E',
+    stanchionColor: '#2E3442',
+    padColor: '#181B24',
+    crowdColors: ['#E63946', '#1D3557', '#F5A623'],
+    hasRain: false,
+    hasPuddles: false,
+    hasPalms: false,
+    hasOcean: false,
+    hasBrownstones: false,
+    hasSkyscrapers: false,
+    netType: 'nylon',
+  },
   rucker: {
     id: 'rucker',
     name: 'RUCKER PARK',
@@ -270,4 +301,4 @@ export const COURTS: Record<CourtId, CourtTheme> = {
   },
 };
 
-export const COURT_ORDER: CourtId[] = ['rucker', 'venice', 'rooftop'];
+export const COURT_ORDER: CourtId[] = ['arena', 'rucker', 'venice', 'rooftop'];

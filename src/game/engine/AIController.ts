@@ -109,19 +109,19 @@ export function computeAIDecision(
       }
 
       // Pass or throw alley-oop to cutting teammate
-      const teammates = players.filter((p) => p.team === team && p.index !== player.index);
+      const teammates = players.filter((p) => p.active && p.team === team && p.index !== player.index);
       const cutter = teammates.find((tm) => Math.hypot(attackHoopX - tm.x, tm.z) < 4.6);
       if (cutter && Math.random() < dt * 0.65) {
         out.passToIndex = cutter.index;
         out.alleyOop = true;
-      } else if (defDist < 1.35 && Math.random() < dt * 0.65) {
+      } else if (teammates.length > 0 && defDist < 1.35 && Math.random() < dt * 0.65) {
         out.passToIndex = teammates[0].index;
       }
       return out;
     }
 
     // Off-ball offensive teammate spacing & occasional backdoor rim cuts!
-    const mates = players.filter((p) => p.team === team && p.index !== player.index && !p.hasBall);
+    const mates = players.filter((p) => p.active && p.team === team && p.index !== player.index && !p.hasBall);
     const slot = player.index % 2 === 0 ? 1 : -1;
     const isCutting = player.cutTimer > 0;
     if (!isCutting && player.cutCooldown <= 0 && Math.random() < dt * 0.28) {
@@ -151,7 +151,11 @@ export function computeAIDecision(
   }
 
   // ON DEFENSE
-  const mark = players[player.defendTargetIndex] || players.find((p) => p.team === oppTeam && p.hasBall);
+  const rawMark = players[player.defendTargetIndex];
+  const mark =
+    (rawMark && rawMark.active ? rawMark : null) ||
+    players.find((p) => p.active && p.team === oppTeam && p.hasBall) ||
+    players.find((p) => p.active && p.team === oppTeam);
   if (!mark) return out;
 
   const isGuardingBall = mark.hasBall || ball.carrierIndex === mark.index;
@@ -204,7 +208,7 @@ function findNearestOpponent(
   let best: PlayerState | null = null;
   let bestDist = Infinity;
   for (const opp of players) {
-    if (opp.team !== oppTeam) continue;
+    if (!opp.active || opp.team !== oppTeam) continue;
     const d = Math.hypot(opp.x - player.x, opp.z - player.z);
     if (d < bestDist) {
       bestDist = d;

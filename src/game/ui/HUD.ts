@@ -1,11 +1,13 @@
 import { CONTROL_LEGENDS, CONTROL_PRESET_ORDER } from '../engine/InputManager';
 import { COURT_ORDER, COURTS, ROSTER } from '../roster';
-import { ControlPreset, CourtId, Difficulty, GameMode, GameSnapshot } from '../types';
+import { ControlPreset, CourtId, Difficulty, GameMode, GameSnapshot, SquadSize } from '../types';
 
 export interface HUDCallbacks {
   onSelectCourt: (id: CourtId) => void;
   onSelectDifficulty: (d: Difficulty) => void;
   onSelectMode: (m: GameMode) => void;
+  onSelectSquadSize: (s: SquadSize) => void;
+  onToggleBigHead: () => void;
   onSelectControlPreset: (p: ControlPreset) => void;
   onCycleControlPreset: () => void;
   onStartMatch: () => void;
@@ -22,6 +24,8 @@ export class StreetHUD {
   private lastCourt = '';
   private lastDiff = '';
   private lastMode = '';
+  private lastSquad: SquadSize | 0 = 0;
+  private lastBigHead = false;
   private lastPreset = '';
 
   constructor(root: HTMLElement, cb: HUDCallbacks) {
@@ -35,6 +39,8 @@ export class StreetHUD {
       this.lastCourt !== snap.courtId ||
       this.lastDiff !== snap.difficulty ||
       this.lastMode !== snap.gameMode ||
+      this.lastSquad !== snap.squadSize ||
+      this.lastBigHead !== snap.bigHeadMode ||
       this.lastPreset !== snap.controlPreset;
 
     if (snap.phase === 'TITLE') {
@@ -61,9 +67,13 @@ export class StreetHUD {
       return;
     }
 
-    if (keyChanged) {
+    const shellNeedsRebuild =
+      this.lastPhase !== snap.phase || this.lastPreset !== snap.controlPreset;
+    if (shellNeedsRebuild) {
       this.root.innerHTML = this.buildGameplayShell(snap.controlPreset);
       this.bindGameplayButtons();
+      this.syncKeys(snap);
+    } else if (keyChanged) {
       this.syncKeys(snap);
     }
 
@@ -75,6 +85,8 @@ export class StreetHUD {
     this.lastCourt = snap.courtId;
     this.lastDiff = snap.difficulty;
     this.lastMode = snap.gameMode;
+    this.lastSquad = snap.squadSize;
+    this.lastBigHead = snap.bigHeadMode;
     this.lastPreset = snap.controlPreset;
   }
 
@@ -99,7 +111,7 @@ export class StreetHUD {
       return `<button type="button" class="seg-btn ${snap.controlPreset === p ? 'is-active' : ''}" data-preset="${p}">${info.shortName}</button>`;
     }).join('');
 
-    const rck = ROSTER.filter((p) => p.team === 0);
+    const rck = ROSTER.filter((p) => p.team === 0).slice(0, snap.squadSize);
     const squadHTML = rck
       .map(
         (p) => `
@@ -114,13 +126,30 @@ export class StreetHUD {
       <div class="title-overlay">
         <section class="title-panel">
           <div class="brand-lockup">
-            <p class="eyebrow">3-ON-3 ARCADE STREETBALL</p>
+            <p class="eyebrow">${snap.squadSize === 2 ? '2-ON-2 JAM × STREET ARCADE' : '3-ON-3 STREET × JAM ARCADE'}</p>
             <h1 class="game-title">STREET LEGENDS</h1>
           </div>
 
           <div class="picker-block">
             <span class="picker-label">COURT</span>
-            <div class="court-grid">${courtCards}</div>
+            <div class="court-grid court-grid-4">${courtCards}</div>
+          </div>
+
+          <div class="picker-row">
+            <div class="picker-block">
+              <span class="picker-label">SQUAD</span>
+              <div class="seg-group">
+                <button type="button" class="seg-btn ${snap.squadSize === 2 ? 'is-active' : ''}" data-squad="2">2V2 JAM</button>
+                <button type="button" class="seg-btn ${snap.squadSize === 3 ? 'is-active' : ''}" data-squad="3">3V3 STREET</button>
+              </div>
+            </div>
+            <div class="picker-block">
+              <span class="picker-label">BIG HEAD MODE</span>
+              <div class="seg-group">
+                <button type="button" class="seg-btn ${!snap.bigHeadMode ? 'is-active' : ''}" data-bighead="off">OFF</button>
+                <button type="button" class="seg-btn ${snap.bigHeadMode ? 'is-active' : ''}" data-bighead="on">ON</button>
+              </div>
+            </div>
           </div>
 
           <div class="picker-row">
@@ -146,18 +175,27 @@ export class StreetHUD {
             <div class="seg-group">${presetButtons}</div>
           </div>
 
-          <div class="squad-strip">${squadHTML}</div>
+          <div class="squad-strip ${snap.squadSize === 2 ? 'squad-strip-2' : ''}">${squadHTML}</div>
 
           <div class="title-actions">
             <button type="button" id="btn-tip-off" class="btn-primary">TIP OFF</button>
           </div>
-          <p class="title-hint">${legend.hintText}</p>
+          <p class="title-hint">${legend.hintText} · Turbo+Steal = Hard Shove</p>
         </section>
       </div>
     `;
 
     this.root.querySelectorAll<HTMLButtonElement>('[data-court]').forEach((btn) => {
       btn.addEventListener('click', () => this.cb.onSelectCourt(btn.dataset.court as CourtId));
+    });
+    this.root.querySelectorAll<HTMLButtonElement>('[data-squad]').forEach((btn) => {
+      btn.addEventListener('click', () => this.cb.onSelectSquadSize(Number(btn.dataset.squad) as SquadSize));
+    });
+    this.root.querySelectorAll<HTMLButtonElement>('[data-bighead]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const want = btn.dataset.bighead === 'on';
+        if (want !== snap.bigHeadMode) this.cb.onToggleBigHead();
+      });
     });
     this.root.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((btn) => {
       btn.addEventListener('click', () => this.cb.onSelectMode(btn.dataset.mode as GameMode));
@@ -214,7 +252,7 @@ export class StreetHUD {
           <span id="trick-mult">×1</span>
           <small id="trick-label"></small>
         </div>
-        <div class="player-card">
+        <div class="player-card" id="player-card">
           <div class="pc-head">
             <span class="pc-num" id="pc-num">#1</span>
             <span class="pc-name" id="pc-name">SILK</span>
@@ -229,6 +267,7 @@ export class StreetHUD {
       <div class="hud-bottom-right">
         <div id="controls-bar" class="controls-bar">${itemsHtml}</div>
         <div class="hud-icon-row">
+          <button type="button" id="btn-bighead" class="icon-btn" title="Toggle Big Head Mode">BIG HEAD</button>
           <button type="button" id="btn-ctrl" class="icon-btn" title="Switch Control Preset">CTRL</button>
           <button type="button" id="btn-mute" class="icon-btn" title="Mute Audio (M)">AUDIO</button>
           <button type="button" id="btn-help" class="icon-btn" title="Toggle Controls (H)">KEYS</button>
@@ -239,6 +278,7 @@ export class StreetHUD {
   }
 
   private bindGameplayButtons(): void {
+    this.root.querySelector('#btn-bighead')?.addEventListener('click', () => this.cb.onToggleBigHead());
     this.root.querySelector('#btn-ctrl')?.addEventListener('click', () => this.cb.onCycleControlPreset());
     this.root.querySelector('#btn-mute')?.addEventListener('click', () => this.cb.onToggleMute());
     this.root.querySelector('#btn-help')?.addEventListener('click', () => this.cb.onToggleControls());
@@ -253,7 +293,7 @@ export class StreetHUD {
     if (s1) s1.textContent = String(snap.scores[1]);
 
     const t = this.root.querySelector('#sb-target');
-    if (t) t.textContent = `TO ${snap.targetScore}`;
+    if (t) t.textContent = `${snap.squadSize}V${snap.squadSize} · TO ${snap.targetScore}`;
 
     const p0 = this.root.querySelector('#sb-poss-0');
     const p1 = this.root.querySelector('#sb-poss-1');
@@ -275,8 +315,10 @@ export class StreetHUD {
 
     const gbStatus = this.root.querySelector('#sb-gb-status');
     if (gbStatus) {
-      if (snap.gbActiveTeam === 0) {
-        gbStatus.textContent = snap.gbActiveLevel === 2 ? 'LV.2 ACTIVE!' : `FIRE ${Math.ceil(snap.gbTimer)}s`;
+      if (snap.firePlayerName) {
+        gbStatus.textContent = `🔥 ${snap.firePlayerName} ON FIRE!`;
+      } else if (snap.gbActiveTeam === 0) {
+        gbStatus.textContent = snap.gbActiveLevel === 2 ? 'LV.2 ACTIVE!' : `GB ${Math.ceil(snap.gbTimer)}s`;
       } else if (snap.gbMeter[0] >= 200) {
         gbStatus.textContent = `LV.2 [${legend.gbKey}]!`;
       } else if (snap.gbMeter[0] >= 100) {
@@ -296,9 +338,19 @@ export class StreetHUD {
     const pcName = this.root.querySelector('#pc-name');
     const pcRole = this.root.querySelector('#pc-role');
     const turbo = this.root.querySelector<HTMLElement>('#turbo-fill');
+    const card = this.root.querySelector('#player-card');
     if (pcNum) pcNum.textContent = `#${snap.controlledPlayer.number}`;
     if (pcName) pcName.textContent = snap.controlledPlayer.name;
-    if (pcRole) pcRole.textContent = snap.controlledPlayer.onOffense ? 'OFFENSE' : 'DEFENSE';
+    if (pcRole) {
+      pcRole.textContent = snap.controlledPlayer.isOnFire
+        ? '🔥 ON FIRE!'
+        : snap.controlledPlayer.isHeatingUp
+          ? 'HEATING UP'
+          : snap.controlledPlayer.onOffense
+            ? 'OFFENSE'
+            : 'DEFENSE';
+    }
+    card?.classList.toggle('is-on-fire', snap.controlledPlayer.isOnFire);
     if (turbo) turbo.style.width = `${snap.controlledPlayer.turbo}%`;
 
     const trickPill = this.root.querySelector('#trick-pill');
@@ -340,6 +392,11 @@ export class StreetHUD {
     cbBar?.classList.toggle('hidden', !snap.showControls);
     const muteBtn = this.root.querySelector('#btn-mute');
     if (muteBtn) muteBtn.textContent = snap.audioMuted ? 'MUTED' : 'AUDIO';
+    const bhBtn = this.root.querySelector('#btn-bighead');
+    if (bhBtn) {
+      bhBtn.textContent = snap.bigHeadMode ? 'BIG HEAD: ON' : 'BIG HEAD';
+      bhBtn.classList.toggle('is-active', snap.bigHeadMode);
+    }
   }
 
   private renderPause(snap: GameSnapshot): void {
@@ -352,7 +409,14 @@ export class StreetHUD {
       <div class="modal-backdrop">
         <div class="modal-card">
           <h2>PAUSED</h2>
-          <p class="modal-sub">${COURTS[snap.courtId].name} · ${snap.scores[0]} — ${snap.scores[1]}</p>
+          <p class="modal-sub">${COURTS[snap.courtId].name} · ${snap.squadSize}V${snap.squadSize} · ${snap.scores[0]} — ${snap.scores[1]}</p>
+          <div class="picker-block" style="text-align:left">
+            <span class="picker-label">BIG HEAD MODE</span>
+            <div class="seg-group">
+              <button type="button" class="seg-btn ${!snap.bigHeadMode ? 'is-active' : ''}" data-bighead="off">OFF</button>
+              <button type="button" class="seg-btn ${snap.bigHeadMode ? 'is-active' : ''}" data-bighead="on">ON</button>
+            </div>
+          </div>
           <div class="picker-block" style="text-align:left">
             <span class="picker-label">CONTROLS</span>
             <div class="seg-group">${presetButtons}</div>
@@ -365,6 +429,12 @@ export class StreetHUD {
         </div>
       </div>
     `;
+    this.root.querySelectorAll<HTMLButtonElement>('[data-bighead]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const want = btn.dataset.bighead === 'on';
+        if (want !== snap.bigHeadMode) this.cb.onToggleBigHead();
+      });
+    });
     this.root.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((btn) => {
       btn.addEventListener('click', () => this.cb.onSelectControlPreset(btn.dataset.preset as ControlPreset));
     });

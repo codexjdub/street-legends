@@ -113,6 +113,10 @@ body,
   gap: 7px;
 }
 
+.court-grid-4 {
+  grid-template-columns: repeat(2, 1fr);
+}
+
 .court-card {
   display: flex;
   flex-direction: column;
@@ -138,7 +142,7 @@ body,
 .court-thumb {
   display: block;
   width: 100%;
-  height: 52px;
+  height: 44px;
   background-size: cover;
   background-position: center;
   border-bottom: 2px solid var(--ink);
@@ -190,6 +194,21 @@ body,
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 6px;
+}
+
+.squad-strip-2 {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.player-card.is-on-fire {
+  border-color: #ff5926;
+  box-shadow: 0 0 18px rgba(255, 89, 38, 0.65), 3px 3px 0 var(--ink);
+}
+
+.icon-btn.is-active {
+  background: var(--gold);
+  color: var(--ink);
+  border-color: var(--ink);
 }
 
 .squad-chip {

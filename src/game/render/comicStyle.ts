@@ -18,7 +18,7 @@ export interface ProjectedPoint {
  */
 export class CourtProjection {
   camX = 0; // world meters pan clamped inside overscan
-  camZoom = 1.05;
+  camZoom = 1.38;
   camFocusY = 0;
   shakeX = 0;
   shakeY = 0;
@@ -42,12 +42,14 @@ export class CourtProjection {
   /** Computes background transform offset strictly clamped to overscan so no empty edge ever shows. */
   getClampedOffsets(): { offX: number; offY: number } {
     const zoom = Math.max(1.04, this.camZoom);
-    const maxPanX = (VW * (zoom - 1)) * 0.48;
-    const rawOffX = -this.camX * 28 + this.shakeX;
+    const maxPanX = VW * (zoom - 1) * 0.495;
+    const rawOffX = -this.camX * 52 + this.shakeX;
     const offX = Math.max(-maxPanX, Math.min(maxPanX, rawOffX));
 
-    const maxPanY = (VH * (zoom - 1)) * 0.46;
-    const rawOffY = this.camFocusY * 18 + this.shakeY;
+    // Keep the near sideline anchored cleanly near screen bottom while zooming ~1.4x closer!
+    const maxPanY = VH * (zoom - 1) * 0.495;
+    const floorBiasY = -(zoom - 1.04) * 285;
+    const rawOffY = floorBiasY + this.camFocusY * 42 + this.shakeY;
     const offY = Math.max(-maxPanY, Math.min(maxPanY, rawOffY));
     return { offX, offY };
   }

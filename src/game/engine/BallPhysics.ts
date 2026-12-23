@@ -359,7 +359,7 @@ export function updateBall(
     let closest: PlayerState | null = null;
     let bestDist = 1.08;
     for (const p of players) {
-      if (p.action === 'stumble') continue;
+      if (!p.active || p.action === 'stumble') continue;
       if (ball.y > p.profile.height + 0.85 + p.y) continue;
       const d = Math.hypot(p.x - ball.x, p.z - ball.z);
       if (d < bestDist) {
