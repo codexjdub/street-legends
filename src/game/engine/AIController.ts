@@ -71,9 +71,14 @@ export function computeAIDecision(
         out.gamebreaker = true;
       }
 
-      // Drive hard toward the hoop
+      // Drive toward hoop while curving around a defender standing directly in front
       const dx = attackHoopX - player.x;
-      const dz = -player.z * 0.45;
+      let dz = -player.z * 0.42;
+      if (nearestDef && defDist < 2.2) {
+        // Angle slightly around the defender so players don't walk straight into each other
+        const avoidZ = player.z >= nearestDef.z ? 1 : -1;
+        dz += avoidZ * 2.4;
+      }
       const len = Math.hypot(dx, dz) || 1;
       out.moveX = dx / len;
       out.moveZ = dz / len;
@@ -83,14 +88,14 @@ export function computeAIDecision(
       if (
         player.trickCooldown <= 0 &&
         defDist < 2.5 &&
-        defDist > 0.7 &&
+        defDist > 0.9 &&
         Math.random() < dt * (isAttractMode ? 2.4 : 1.1 * diffScale)
       ) {
         out.trick = true;
       }
 
       // Dunk in range
-      if (distToHoop < 4.5) {
+      if (distToHoop < 4.8) {
         out.shoot = true;
         out.turbo = true;
         return out;
@@ -114,13 +119,13 @@ export function computeAIDecision(
       if (cutter && Math.random() < dt * 0.65) {
         out.passToIndex = cutter.index;
         out.alleyOop = true;
-      } else if (teammates.length > 0 && defDist < 1.35 && Math.random() < dt * 0.65) {
+      } else if (teammates.length > 0 && defDist < 1.45 && Math.random() < dt * 0.65) {
         out.passToIndex = teammates[0].index;
       }
       return out;
     }
 
-    // Off-ball offensive teammate spacing & occasional backdoor rim cuts!
+    // Off-ball offensive teammate spacing: fill wide fast-break wings & corners (zero clumping!)
     const mates = players.filter((p) => p.active && p.team === team && p.index !== player.index && !p.hasBall);
     const slot = player.index % 2 === 0 ? 1 : -1;
     const isCutting = player.cutTimer > 0;
@@ -130,27 +135,28 @@ export function computeAIDecision(
     }
 
     let targetX = attackHoopX + (team === 0 ? -5.8 : 5.8);
-    let targetZ = slot * 4.4;
+    let targetZ = slot * 4.8;
     if (isCutting) {
-      targetX = attackHoopX + (team === 0 ? -2.2 : 2.2);
-      targetZ = slot * 1.15;
+      targetX = attackHoopX + (team === 0 ? -2.4 : 2.4);
+      targetZ = slot * 1.8;
       out.turbo = true;
     } else if (mates.length > 0 && mates[0].index < player.index) {
       targetX = attackHoopX + (team === 0 ? -3.4 : 3.4);
-      targetZ = -slot * 3.8;
+      targetZ = -slot * 4.4;
     }
 
     const dx = targetX - player.x;
     const dz = targetZ - player.z;
     const dist = Math.hypot(dx, dz);
-    if (dist > 0.35) {
+    if (dist > 0.45) {
       out.moveX = dx / dist;
       out.moveZ = dz / dist;
+      out.turbo = dist > 3.5;
     }
     return out;
   }
 
-  // ON DEFENSE
+  // ON DEFENSE: crisp 1.75-2.15m athletic guarding cushion (never walks into opponent's sprite!)
   const rawMark = players[player.defendTargetIndex];
   const mark =
     (rawMark && rawMark.active ? rawMark : null) ||
@@ -160,15 +166,15 @@ export function computeAIDecision(
 
   const isGuardingBall = mark.hasBall || ball.carrierIndex === mark.index;
   const sideDir = defendHoopX < mark.x ? -1 : 1;
-  const guardX = mark.x + sideDir * (isGuardingBall ? 1.35 : 1.75);
-  const guardZ = mark.z * (isGuardingBall ? 0.96 : 0.88);
+  const guardX = mark.x + sideDir * (isGuardingBall ? 1.72 : 2.15);
+  const guardZ = mark.z * (isGuardingBall ? 0.94 : 0.86);
   const dx = guardX - player.x;
   const dz = guardZ - player.z;
   const dist = Math.hypot(dx, dz);
-  if (dist > 0.25) {
+  if (dist > 0.32) {
     out.moveX = dx / dist;
     out.moveZ = dz / dist;
-    out.turbo = isGuardingBall && dist > 2.4;
+    out.turbo = dist > 2.4;
   }
 
   if (isGuardingBall) {

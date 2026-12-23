@@ -95,14 +95,14 @@ function pickClipAndFrame(
       if (onDefense) {
         const n = countOf('def', 12);
         if (speed < 0.35) {
-          return { clip: 'def', frame: Math.floor((time * 4.5 + p.index * 2.1) % n) };
+          return { clip: 'def', frame: Math.floor((time * 4.2 + p.index * 2.1) % n) };
         }
         const f = Math.floor((((p.stridePhase / (Math.PI * 2)) % 1) + 1) % 1 * n);
         return { clip: 'def', frame: f };
       }
       if (speed < 0.42) {
         const n = countOf('idle', 8);
-        return { clip: 'idle', frame: Math.floor((time * 6.0 + p.index * 1.9) % n) };
+        return { clip: 'idle', frame: Math.floor((time * 5.8 + p.index * 1.9) % n) };
       }
       const n = countOf('run', 16);
       const f = Math.floor((((p.stridePhase / (Math.PI * 2)) % 1) + 1) % 1 * n);

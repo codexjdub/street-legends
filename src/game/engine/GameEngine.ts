@@ -737,6 +737,9 @@ export class GameEngine {
       p.z = Math.max(-HALF_WIDTH + 0.55, Math.min(HALF_WIDTH - 0.55, p.z));
     }
 
+    // Soft player-to-player separation so athletes NEVER clump or stack into a zombie mob!
+    this.resolvePlayerSeparation();
+
     // Check active mid-air shot/dunk blocks
     this.checkMidAirBlocks();
 
@@ -834,8 +837,8 @@ export class GameEngine {
     const actualSpeed = Math.hypot(p.vx, p.vz);
     const moving = actualSpeed > 0.32;
     if (moving) {
-      p.stridePhase += dt * (2.6 + actualSpeed * 1.48);
-      if (Math.abs(input.moveX) > 0.15) p.facing = input.moveX > 0 ? 1 : -1;
+      p.stridePhase += dt * (2.2 + actualSpeed * 1.9);
+      if (Math.abs(p.vx) > 0.55) p.facing = p.vx > 0 ? 1 : -1;
       if (p.actionTimer <= 0 && p.y <= 0.02) p.action = 'run';
     } else if (p.actionTimer <= 0 && p.y <= 0.02) {
       p.action = 'idle';
@@ -919,12 +922,17 @@ export class GameEngine {
 
     const actualSpeed = Math.hypot(p.vx, p.vz);
     if (actualSpeed > 0.32) {
-      p.stridePhase += dt * (2.5 + actualSpeed * 1.45);
-      if (Math.abs(ai.moveX) > 0.12) p.facing = ai.moveX > 0 ? 1 : -1;
+      p.stridePhase += dt * (2.2 + actualSpeed * 1.88);
+      if (this.possession !== p.team && this.isTightDefense(p)) {
+        // Guarding closely: face the ball handler cleanly instead of spinning away!
+        p.facing = this.ball.x >= p.x ? 1 : -1;
+      } else if (Math.abs(p.vx) > 0.55) {
+        p.facing = p.vx > 0 ? 1 : -1;
+      }
       if (p.actionTimer <= 0 && p.y <= 0.02) p.action = 'run';
     } else if (p.actionTimer <= 0 && p.y <= 0.02) {
       p.action = 'idle';
-      p.facing = p.team === 0 ? 1 : -1;
+      p.facing = this.possession !== p.team ? (this.ball.x >= p.x ? 1 : -1) : p.team === 0 ? 1 : -1;
     }
 
     if (ai.gamebreaker && this.gbMeter[p.team] >= 100 && p.hasBall) {
@@ -1664,6 +1672,44 @@ export class GameEngine {
     }
   }
 
+  private resolvePlayerSeparation(): void {
+    const active = this.players.filter((p) => p.active && p.action !== 'dunk' && p.y < 0.35);
+    for (let i = 0; i < active.length; i++) {
+      for (let j = i + 1; j < active.length; j++) {
+        const a = active[i];
+        const b = active[j];
+        const dx = b.x - a.x;
+        const dz = b.z - a.z;
+        const dist = Math.hypot(dx, dz);
+        const minDist = a.team === b.team ? 1.35 : 1.18;
+        if (dist < minDist) {
+          const nx = dist > 0.001 ? dx / dist : a.team === 0 ? 1 : -1;
+          const nz = dist > 0.001 ? dz / dist : i % 2 === 0 ? 0.6 : -0.6;
+          const push = (minDist - dist) * 0.45;
+          a.x = Math.max(-HALF_LENGTH + 0.65, Math.min(HALF_LENGTH - 0.65, a.x - nx * push));
+          a.z = Math.max(-HALF_WIDTH + 0.55, Math.min(HALF_WIDTH - 0.55, a.z - nz * push));
+          b.x = Math.max(-HALF_LENGTH + 0.65, Math.min(HALF_LENGTH - 0.65, b.x + nx * push));
+          b.z = Math.max(-HALF_WIDTH + 0.55, Math.min(HALF_WIDTH - 0.55, b.z + nz * push));
+        }
+      }
+    }
+  }
+
+  /**
+   * Returns true only when a defender is tightly guarding nearby (or holding ground).
+   * When chasing a fast break (>2.7m from mark/ball at sprint speed), defenders sprint
+   * naturally with the full 16-frame athletic run stride instead of shuffling!
+   */
+  private isTightDefense(p: PlayerState): boolean {
+    if (this.possession === p.team || p.hasBall) return false;
+    const speed = Math.hypot(p.vx, p.vz);
+    if (speed < 2.2) return true;
+    const mark = this.players[p.defendTargetIndex];
+    const distMark = mark && mark.active ? Math.hypot(mark.x - p.x, mark.z - p.z) : 99;
+    const distBall = Math.hypot(this.ball.x - p.x, this.ball.z - p.z);
+    return Math.min(distMark, distBall) < 2.75;
+  }
+
   private render(): void {
     const ctx = this.ctx;
     const theme = COURTS[this.courtId];
@@ -1712,7 +1758,7 @@ export class GameEngine {
     const items: DrawItem[] = [];
     for (const p of this.players) {
       if (!p.active) continue;
-      const onDefense = this.possession !== p.team;
+      const tightDef = this.isTightDefense(p);
       items.push({
         z: p.z,
         draw: () =>
@@ -1724,7 +1770,7 @@ export class GameEngine {
             this.simTime,
             this.gbActiveTeam === p.team,
             this.assets,
-            onDefense,
+            tightDef,
             this.bigHeadMode,
           ),
       });
