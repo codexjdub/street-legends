@@ -17,6 +17,7 @@ export interface ClipFrameRect {
   footY: number;
   hand: [number, number];
   head: [number, number];
+  headTilt: number;
 }
 
 export type JamHeadExpression = 'normal' | 'roar';
@@ -50,6 +51,7 @@ interface GridAtlasesManifest {
   clips: Record<ClipName, ClipMeta>;
   hands: Record<string, Array<[number, number]>>;
   headAnchors?: Record<string, Array<[number, number]>> | Array<[number, number]>;
+  headTilts?: Record<string, number[]>;
   jamHeads?: { cell: number; order: string[] };
   hoop: HoopAssetMeta;
 }
@@ -139,6 +141,7 @@ export class AssetStore {
     const head = Array.isArray(m.headAnchors)
       ? (m.headAnchors[globalIdx] ?? [0.5, 0.24])
       : (m.headAnchors?.[playerId]?.[globalIdx] ?? [0.5, 0.24]);
+    const headTilt = m.headTilts?.[playerId]?.[globalIdx] ?? 0;
     return {
       sx: col * m.fw,
       sy: row * m.fh,
@@ -147,6 +150,7 @@ export class AssetStore {
       footY: m.footY,
       hand,
       head,
+      headTilt,
     };
   }
 

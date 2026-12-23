@@ -184,7 +184,8 @@ function computePlayerTransform(
     sx *= Math.abs(spinX) < 0.26 ? (spinX >= 0 ? 0.26 : -0.26) : spinX;
   }
 
-  const atlasScale = 1.18 * sc;
+  // Resolution-independent physical court size (168 * 1.18 = 198.24) so 2x HD 336x392 atlases render crisp with 4x pixels!
+  const atlasScale = (198.24 / Math.max(1, frameW)) * sc;
   const drawW = frameW * atlasScale;
   const drawH = frameH * atlasScale;
   const ox = -drawW * 0.5;
@@ -411,17 +412,23 @@ export function drawPlayer(
       const hx = tr.ox + rect.head[0] * tr.drawW;
       const hy = tr.oy + rect.head[1] * tr.drawH;
       const headSize = (bigHeadMode ? 84 : 42) * tr.sc;
+      ctx.save();
+      ctx.translate(hx, hy);
+      if (rect.headTilt !== 0) {
+        ctx.rotate(rect.headTilt);
+      }
       ctx.drawImage(
         jamHead.img,
         jamHead.sx,
         jamHead.sy,
         jamHead.sw,
         jamHead.sh,
-        hx - headSize * 0.48,
-        hy - headSize * 0.62,
+        -headSize * 0.48,
+        -headSize * 0.61,
         headSize,
         headSize,
       );
+      ctx.restore();
     }
   };
 
