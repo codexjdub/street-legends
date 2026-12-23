@@ -6,8 +6,172 @@ import {
   RIM_RADIUS,
   RIM_Y,
 } from '../types';
-import { AssetStore } from './AssetStore';
+import { AssetStore, HoopAssetMeta } from './AssetStore';
 import { CourtProjection, HalftonePatterns, VH, VW } from './comicStyle';
+
+interface PaintedHoopGeom {
+  drawW: number;
+  drawH: number;
+  rimL: number;
+  rimR: number;
+  rimCX: number;
+  rimY: number;
+  rimRx: number;
+  rimRy: number;
+  topY: number;
+  leftX: number;
+  baseX: number;
+  baseY: number;
+  sc: number;
+}
+
+function computePaintedHoopGeom(
+  proj: CourtProjection,
+  side: -1 | 1,
+  hoop: HoopVisualState,
+  meta: HoopAssetMeta,
+): PaintedHoopGeom {
+  const rimX = side * HOOP_X;
+  const shakeX = hoop.backboardShake * side;
+  const rimCenter = proj.project(rimX + shakeX * 0.45, RIM_Y, 0);
+  const rimFloor = proj.project(rimX, 0, 0);
+  const sc = rimCenter.scale;
+
+  // Match real court height: distance from rim midline (meta.rimY) down to asphalt base (1.0)
+  const rimToGroundPx = Math.max(115, rimFloor.y - rimCenter.y + 8 * sc);
+  const drawH = rimToGroundPx / (1 - meta.rimY);
+  const drawW = drawH * (meta.w / meta.h);
+
+  const rimMidNormX = (meta.rimL + meta.rimR) * 0.5;
+  const topY = rimCenter.y - meta.rimY * drawH;
+  const baseY = topY + drawH;
+
+  // For side = +1 (right hoop, art faces LEFT natively): leftX places rim center right at rimCenter.x
+  // For side = -1 (left hoop, art mirrored horizontally): mirror around rimCenter.x
+  const rimHalfW = ((meta.rimR - meta.rimL) * 0.5) * drawW;
+  const rimL = rimCenter.x - rimHalfW + 1.5 * sc;
+  const rimR = rimCenter.x + rimHalfW - 1.5 * sc;
+  const rimTop = topY + meta.rimTop * drawH;
+  const rimBot = topY + meta.rimBot * drawH;
+  const rimY = rimCenter.y;
+  const rimRx = Math.max(10, (rimR - rimL) * 0.5);
+  const rimRy = Math.max(4.5 * sc, (rimBot - rimTop) * 0.34);
+
+  const leftX = side === 1 ? rimCenter.x - rimMidNormX * drawW : rimCenter.x - (1 - rimMidNormX) * drawW;
+  const baseX = side === 1 ? leftX + meta.baseCX * drawW : leftX + (1 - meta.baseCX) * drawW;
+
+  return {
+    drawW,
+    drawH,
+    rimL,
+    rimR,
+    rimCX: rimCenter.x,
+    rimY,
+    rimRx,
+    rimRy,
+    topY,
+    leftX,
+    baseX,
+    baseY,
+    sc,
+  };
+}
+
+function drawDiamondNet(
+  ctx: CanvasRenderingContext2D,
+  theme: CourtTheme,
+  g: PaintedHoopGeom,
+  side: -1 | 1,
+  hoop: HoopVisualState,
+  isFront: boolean,
+): void {
+  const { rimL, rimR, rimY, rimRy, sc } = g;
+  const isChain = theme.netType === 'chain';
+  const flexY = hoop.rimFlex * 13 * sc;
+  const rows = 5;
+  const cols = isFront ? 5 : 4;
+  const netLen = 40 * sc;
+  const insetX = (isFront ? 2.4 : 5.2) * sc;
+  const topDrop = isFront ? rimRy * 0.82 : rimRy * 0.14;
+  const flare = Math.abs(hoop.netWave) * 14 * sc;
+  const swing = hoop.netWave * hoop.netDir * 13 * sc;
+
+  const pts: Array<Array<{ x: number; y: number }>> = [];
+  for (let r = 0; r <= rows; r++) {
+    const f = r / rows;
+    const taper = 1 - f * 0.30;
+    const waveBell = Math.sin(f * Math.PI);
+    const halfW = ((rimR - rimL) * 0.5 - insetX) * taper + flare * waveBell * (isFront ? 0.55 : 0.38);
+    const centerX = (rimL + rimR) * 0.5 + swing * (f * 0.95) * (isFront ? 1.0 : 0.72);
+    const rowY = rimY + topDrop + flexY * (0.45 + 0.35 * (1 - f)) + f * netLen - Math.abs(hoop.netWave) * 4.5 * sc * waveBell;
+
+    const rowPts: Array<{ x: number; y: number }> = [];
+    for (let c = 0; c <= cols; c++) {
+      const u = c / cols;
+      const arch = Math.sin(u * Math.PI) * (isFront ? 2.6 : -1.2) * sc * (1 - f * 0.5);
+      const x = centerX - halfW + u * halfW * 2;
+      const tiltU = side === 1 ? 1 - u : u;
+      const rimSlope = flexY * tiltU * (1 - f) * 0.42;
+      rowPts.push({ x, y: rowY + arch + rimSlope });
+    }
+    pts.push(rowPts);
+  }
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  const strokeMesh = (style: string, width: number, ox = 0, oy = 0) => {
+    ctx.strokeStyle = style;
+    ctx.lineWidth = Math.max(0.8, width);
+    ctx.beginPath();
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const pTL = pts[r][c];
+        const pTR = pts[r][c + 1];
+        const pBL = pts[r + 1][c];
+        const pBR = pts[r + 1][c + 1];
+        const mx = (pTL.x + pTR.x + pBL.x + pBR.x) * 0.25;
+        const my = (pTL.y + pTR.y + pBL.y + pBR.y) * 0.25;
+        ctx.moveTo(pTL.x + ox, pTL.y + oy);
+        ctx.lineTo(mx + ox, my + oy);
+        ctx.lineTo(pTR.x + ox, pTR.y + oy);
+        ctx.moveTo(pBL.x + ox, pBL.y + oy);
+        ctx.lineTo(mx + ox, my + oy);
+        ctx.lineTo(pBR.x + ox, pBR.y + oy);
+      }
+    }
+    ctx.stroke();
+  };
+
+  if (!isFront) {
+    strokeMesh('rgba(14, 16, 22, 0.72)', 2.1 * sc, 0, 0.5 * sc);
+    strokeMesh(isChain ? 'rgba(142, 156, 174, 0.62)' : 'rgba(220, 214, 200, 0.65)', 1.2 * sc, 0, 0);
+  } else {
+    strokeMesh('rgba(14, 14, 20, 0.88)', 2.5 * sc, 0.35 * sc, 0.8 * sc);
+    strokeMesh(isChain ? 'rgba(202, 214, 228, 0.95)' : 'rgba(246, 240, 228, 0.95)', 1.45 * sc, 0, 0);
+    strokeMesh(
+      isChain ? 'rgba(255, 242, 208, 0.72)' : 'rgba(255, 255, 255, 0.65)',
+      0.68 * sc,
+      -0.35 * sc,
+      -0.3 * sc,
+    );
+
+    // Metallic chain-link knots & warm sunset bottom link glints
+    if (isChain) {
+      for (let r = 1; r <= rows; r++) {
+        for (let c = 0; c <= cols; c++) {
+          const p = pts[r][c];
+          ctx.fillStyle = r === rows ? '#f6dfb0' : '#dce6f2';
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, (r === rows ? 1.3 : 1.0) * sc, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+  }
+  ctx.restore();
+}
 
 export function drawCourtBackground(
   ctx: CanvasRenderingContext2D,
@@ -55,7 +219,6 @@ export function drawCourtBackground(
     }
     ctx.restore();
   } else {
-    // Clean gradient fallback while painted JPEG streams in
     const sky = ctx.createLinearGradient(0, 0, 0, VH);
     sky.addColorStop(0, theme.skyTop);
     sky.addColorStop(0.55, theme.skyHorizon);
@@ -66,7 +229,6 @@ export function drawCourtBackground(
   }
   ctx.restore();
 
-  // Subtle hype vignette when dunking / Gamebreaker!
   if (crowdHype > 0.25) {
     ctx.save();
     const vg = ctx.createRadialGradient(VW * 0.5, VH * 0.5, VW * 0.28, VW * 0.5, VH * 0.5, VW * 0.65);
@@ -79,8 +241,8 @@ export function drawCourtBackground(
 }
 
 /**
- * Gritty shaded cylindrical steel stanchion, diagonal brace, frosted glass
- * backboard with sheen reflection, rear rim half, and rear net strands.
+ * Hand-painted gooseneck steel stanchion, scuffed striped pole pad, gusseted struts,
+ * translucent tempered-glass backboard, and rear diamond metallic chain-link net.
  */
 export function drawHoopBack(
   ctx: CanvasRenderingContext2D,
@@ -88,19 +250,48 @@ export function drawHoopBack(
   proj: CourtProjection,
   side: -1 | 1,
   hoop: HoopVisualState,
+  assets?: AssetStore,
 ): void {
+  const painted = assets?.getHoop();
+  if (painted) {
+    const g = computePaintedHoopGeom(proj, side, hoop, painted.meta);
+    ctx.save();
+
+    // Grounded asphalt stanchion shadow
+    const shGrad = ctx.createRadialGradient(g.baseX, g.baseY - 3 * g.sc, 4 * g.sc, g.baseX, g.baseY - 3 * g.sc, 48 * g.sc);
+    shGrad.addColorStop(0, 'rgba(6, 7, 11, 0.72)');
+    shGrad.addColorStop(0.65, 'rgba(6, 7, 11, 0.28)');
+    shGrad.addColorStop(1, 'rgba(6, 7, 11, 0)');
+    ctx.fillStyle = shGrad;
+    ctx.beginPath();
+    ctx.ellipse(g.baseX, g.baseY - 3 * g.sc, 48 * g.sc, 12 * g.sc, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Draw painted gooseneck stanchion & translucent glass backboard (mirrored cleanly for left side)
+    ctx.save();
+    if (side === -1) {
+      ctx.translate(g.leftX + g.drawW, g.topY);
+      ctx.scale(-1, 1);
+      ctx.drawImage(painted.img, 0, 0, g.drawW, g.drawH);
+    } else {
+      ctx.drawImage(painted.img, g.leftX, g.topY, g.drawW, g.drawH);
+    }
+    ctx.restore();
+
+    // Rear half of diamond chain/nylon net (behind ball during swish/slam!)
+    drawDiamondNet(ctx, theme, g, side, hoop, false);
+    ctx.restore();
+    return;
+  }
+
+  // Fallback procedural stanchion only while WebP loads
   const poleX = side * (BACKBOARD_X + 1.05);
   const bbX = side * BACKBOARD_X;
   const rimX = side * HOOP_X;
   const rimY = RIM_Y - hoop.rimFlex * 0.24;
-  const shakeX = hoop.backboardShake * side;
-
   const base = proj.project(poleX, 0, 0);
   const knee = proj.project(poleX, 3.85, 0);
-  const armEnd = proj.project(bbX + shakeX, 3.85, 0);
-  const braceStart = proj.project(poleX, 3.15, 0);
-  const braceEnd = proj.project(bbX + shakeX + side * 0.25, 3.85, 0);
-  const bbCenter = proj.project(bbX + shakeX, RIM_Y + 0.42, 0);
+  const armEnd = proj.project(bbX, 3.85, 0);
   const rimCenter = proj.project(rimX, rimY, 0);
   const rimOuter = proj.project(rimX - side * RIM_RADIUS, rimY, 0);
   const rimSpan = Math.abs(rimCenter.x - rimOuter.x) * 2;
@@ -108,125 +299,24 @@ export function drawHoopBack(
 
   ctx.save();
   ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-
-  // Soft grounded asphalt shadow for the stanchion base
-  ctx.fillStyle = 'rgba(8, 8, 12, 0.5)';
-  ctx.beginPath();
-  ctx.ellipse(base.x - side * 14 * sc, base.y + 2 * sc, 36 * sc, 9 * sc, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Steel stanchion silhouette outline
-  ctx.strokeStyle = 'rgba(10, 11, 15, 0.92)';
-  ctx.lineWidth = 21 * sc;
+  ctx.strokeStyle = theme.stanchionColor;
+  ctx.lineWidth = 14 * sc;
   ctx.beginPath();
   ctx.moveTo(base.x, base.y);
   ctx.lineTo(knee.x, knee.y);
   ctx.lineTo(armEnd.x, armEnd.y);
   ctx.stroke();
-
-  // Cylindrical shaded steel fill
-  ctx.strokeStyle = theme.stanchionColor;
-  ctx.lineWidth = 14.5 * sc;
-  ctx.stroke();
-
-  // Metallic specular edge highlight along upper/facing side
-  ctx.strokeStyle = 'rgba(235, 242, 255, 0.34)';
-  ctx.lineWidth = 3.2 * sc;
-  ctx.beginPath();
-  ctx.moveTo(base.x - side * 4 * sc, base.y);
-  ctx.lineTo(knee.x - side * 4 * sc, knee.y - 2 * sc);
-  ctx.lineTo(armEnd.x, armEnd.y - 4 * sc);
-  ctx.stroke();
-
-  // Diagonal structural brace strut
-  ctx.strokeStyle = 'rgba(12, 13, 18, 0.85)';
-  ctx.lineWidth = 9 * sc;
-  ctx.beginPath();
-  ctx.moveTo(braceStart.x, braceStart.y);
-  ctx.lineTo(braceEnd.x, braceEnd.y);
-  ctx.stroke();
-  ctx.strokeStyle = theme.stanchionColor;
-  ctx.lineWidth = 5 * sc;
-  ctx.stroke();
-
-  // Heavy weathered safety pad sleeve at pole base
-  const padTop = proj.project(poleX, 1.95, 0);
-  const padW = 28 * sc;
-  const padGrad = ctx.createLinearGradient(base.x - padW * 0.5, 0, base.x + padW * 0.5, 0);
-  padGrad.addColorStop(0, '#101218');
-  padGrad.addColorStop(0.38, theme.padColor);
-  padGrad.addColorStop(0.62, '#313643');
-  padGrad.addColorStop(1, '#0C0D12');
-  ctx.fillStyle = padGrad;
-  ctx.beginPath();
-  ctx.roundRect(base.x - padW * 0.5, padTop.y, padW, base.y - padTop.y + 4 * sc, 4 * sc);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(8, 9, 13, 0.9)';
-  ctx.lineWidth = 2.6 * sc;
-  ctx.stroke();
-
-  // Riveted backboard mount plate
-  const plateW = 12 * sc;
-  const plateH = 26 * sc;
-  ctx.fillStyle = '#262A34';
-  ctx.fillRect(bbCenter.x + side * 4 * sc - plateW * 0.5, rimCenter.y - plateH * 0.4, plateW, plateH);
-
-  // Translucent frosted tempered-glass backboard
-  const bbW = 15 * sc;
-  const bbH = 114 * sc;
-  const bx0 = bbCenter.x - bbW * 0.5;
-  const by0 = bbCenter.y - bbH * 0.5;
-  const bbGrad = ctx.createLinearGradient(bx0, by0, bx0 + bbW, by0 + bbH);
-  bbGrad.addColorStop(0, theme.hasSkyscrapers ? 'rgba(210, 236, 255, 0.52)' : 'rgba(255, 248, 236, 0.68)');
-  bbGrad.addColorStop(0.45, 'rgba(205, 224, 240, 0.34)');
-  bbGrad.addColorStop(1, 'rgba(180, 200, 218, 0.52)');
-  ctx.fillStyle = bbGrad;
-  ctx.fillRect(bx0, by0, bbW, bbH);
-
-  // Aluminum outer frame + crisp white perimeter line + red shooter's square
-  ctx.strokeStyle = '#E8EDF2';
-  ctx.lineWidth = 3.2 * sc;
-  ctx.strokeRect(bx0, by0, bbW, bbH);
-  ctx.strokeStyle = 'rgba(12, 13, 18, 0.85)';
-  ctx.lineWidth = 1.6 * sc;
-  ctx.strokeRect(bx0 - 1, by0 - 1, bbW + 2, bbH + 2);
-  ctx.strokeStyle = '#E63946';
-  ctx.lineWidth = 2.6 * sc;
-  ctx.strokeRect(bbCenter.x - bbW * 0.3, bbCenter.y - 4 * sc, bbW * 0.6, 38 * sc);
-
-  // Rear net strands (chain-link metallic gray or weathered nylon cream)
-  const flare = Math.abs(hoop.netWave) * 14 * sc;
-  const swing = hoop.netWave * hoop.netDir * 10 * sc;
-  const netColor = theme.netType === 'chain' ? 'rgba(198, 206, 218, 0.72)' : 'rgba(244, 240, 230, 0.74)';
-  ctx.strokeStyle = netColor;
-  ctx.lineWidth = Math.max(1.5, 2.0 * sc);
-  for (let i = 0; i <= 4; i++) {
-    const t = i / 4;
-    const tx = rimCenter.x + (t - 0.5) * rimSpan * 0.92;
-    const bx = rimCenter.x + (t - 0.5) * rimSpan * 0.52 + (t - 0.5) * flare + swing;
-    ctx.beginPath();
-    ctx.moveTo(tx, rimCenter.y + 1 * sc);
-    ctx.lineTo(bx, rimCenter.y + 40 * sc);
-    ctx.stroke();
-  }
-
-  // Rear half of steel breakaway rim
-  ctx.strokeStyle = '#4E1A08';
-  ctx.lineWidth = Math.max(5, 8.5 * sc);
+  ctx.strokeStyle = theme.rimColor;
+  ctx.lineWidth = Math.max(3, 5 * sc);
   ctx.beginPath();
   ctx.ellipse(rimCenter.x, rimCenter.y, rimSpan * 0.56, 5.2 * sc, 0, Math.PI, Math.PI * 2);
   ctx.stroke();
-  ctx.strokeStyle = theme.rimColor;
-  ctx.lineWidth = Math.max(3, 5 * sc);
-  ctx.stroke();
-
   ctx.restore();
 }
 
 /**
- * Draws the front half of the steel breakaway rim and crosshatch chain/nylon net
- * AFTER players & ball so swishes and slams pass visually INSIDE the hoop.
+ * Front half of the interlocking diamond chain/nylon net + flexing welded steel
+ * orange double-rim drawn AFTER players & ball so swishes & slams pass INSIDE the hoop!
  */
 export function drawHoopFront(
   ctx: CanvasRenderingContext2D,
@@ -234,67 +324,74 @@ export function drawHoopFront(
   proj: CourtProjection,
   side: -1 | 1,
   hoop: HoopVisualState,
+  assets?: AssetStore,
 ): void {
+  const painted = assets?.getHoop();
+  if (painted) {
+    const g = computePaintedHoopGeom(proj, side, hoop, painted.meta);
+    drawDiamondNet(ctx, theme, g, side, hoop, true);
+
+    // Seamless front double-rim arc hugging the painted rim (dynamically bends on dunk/clang!)
+    const flexAngle = hoop.rimFlex * 0.22 * (side === 1 ? -1 : 1);
+    const pivotX = side === 1 ? g.rimR + 2 * g.sc : g.rimL - 2 * g.sc;
+    const pivotY = g.rimY;
+
+    ctx.save();
+    ctx.translate(pivotX, pivotY);
+    if (Math.abs(flexAngle) > 0.002) ctx.rotate(flexAngle);
+    ctx.translate(-pivotX, -pivotY);
+
+    // Lower double-rim reinforcement bar
+    ctx.beginPath();
+    ctx.ellipse(g.rimCX, g.rimY + 2.2 * g.sc, g.rimRx, g.rimRy, 0, 0.06, Math.PI - 0.06);
+    ctx.strokeStyle = 'rgba(30, 11, 4, 0.85)';
+    ctx.lineWidth = Math.max(2.4, 3.6 * g.sc);
+    ctx.stroke();
+    ctx.strokeStyle = '#bf370b';
+    ctx.lineWidth = Math.max(1.2, 1.8 * g.sc);
+    ctx.stroke();
+
+    // Upper welded orange steel rim front arc
+    ctx.beginPath();
+    ctx.ellipse(g.rimCX, g.rimY, g.rimRx, g.rimRy, 0, 0.04, Math.PI - 0.04);
+    ctx.strokeStyle = 'rgba(24, 9, 4, 0.90)';
+    ctx.lineWidth = Math.max(3.2, 4.6 * g.sc);
+    ctx.stroke();
+    ctx.strokeStyle = theme.rimColor;
+    ctx.lineWidth = Math.max(1.8, 2.7 * g.sc);
+    ctx.stroke();
+
+    // Metallic sunset specular rim-light
+    ctx.beginPath();
+    ctx.ellipse(g.rimCX, g.rimY - 0.7 * g.sc, g.rimRx - 1.0 * g.sc, g.rimRy - 0.5 * g.sc, 0, 0.32, Math.PI - 0.52);
+    ctx.strokeStyle = 'rgba(255, 226, 170, 0.70)';
+    ctx.lineWidth = Math.max(0.8, 1.05 * g.sc);
+    ctx.stroke();
+
+    // Welded steel net hooks along underside
+    ctx.fillStyle = '#331206';
+    for (let i = 0; i < 6; i++) {
+      const a = 0.28 + (Math.PI - 0.56) * (i / 5);
+      ctx.beginPath();
+      ctx.arc(g.rimCX + Math.cos(a) * g.rimRx, g.rimY + Math.sin(a) * g.rimRy + 1.9 * g.sc, 1.3 * g.sc, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+    return;
+  }
+
+  // Fallback front rim while WebP loads
   const rimX = side * HOOP_X;
   const rimY = RIM_Y - hoop.rimFlex * 0.24;
   const rimCenter = proj.project(rimX, rimY, 0);
   const rimOuter = proj.project(rimX - side * RIM_RADIUS, rimY, 0);
   const rimSpan = Math.abs(rimCenter.x - rimOuter.x) * 2;
   const sc = rimCenter.scale;
-  const flare = Math.abs(hoop.netWave) * 16 * sc;
-  const swing = hoop.netWave * hoop.netDir * 12 * sc;
-  const netH = 40 * sc;
-
   ctx.save();
-  ctx.lineCap = 'round';
-
-  const isChain = theme.netType === 'chain';
-  ctx.strokeStyle = isChain ? 'rgba(218, 224, 234, 0.92)' : 'rgba(248, 244, 236, 0.92)';
-  ctx.lineWidth = Math.max(1.5, (isChain ? 2.1 : 2.3) * sc);
-  for (let i = 0; i <= 5; i++) {
-    const t = i / 5;
-    const tx = rimCenter.x + (t - 0.5) * rimSpan * 0.96;
-    const bx = rimCenter.x + (t - 0.5) * rimSpan * 0.54 + (t - 0.5) * flare + swing;
-    ctx.beginPath();
-    ctx.moveTo(tx, rimCenter.y + 2 * sc);
-    ctx.lineTo(bx, rimCenter.y + netH);
-    ctx.stroke();
-
-    if (i < 5) {
-      const ntx = rimCenter.x + ((i + 1) / 5 - 0.5) * rimSpan * 0.96;
-      const mx = (tx + bx) * 0.5;
-      const my = rimCenter.y + netH * 0.5;
-      const nbx = rimCenter.x + (((i + 1) / 5) - 0.5) * rimSpan * 0.54 + (((i + 1) / 5) - 0.5) * flare + swing;
-      const nmx = (ntx + nbx) * 0.5;
-      ctx.beginPath();
-      ctx.moveTo(tx, rimCenter.y + 6 * sc);
-      ctx.lineTo(nmx, my);
-      ctx.moveTo(ntx, rimCenter.y + 6 * sc);
-      ctx.lineTo(mx, my);
-      ctx.stroke();
-
-      // Extra metallic sheen glint links on chain nets
-      if (isChain) {
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
-        ctx.fillRect((tx + nmx) * 0.5 - 1, rimCenter.y + 13 * sc, 2.2 * sc, 2.2 * sc);
-      }
-    }
-  }
-
-  // Front breakaway rim steel cylinder with top highlight
-  ctx.strokeStyle = '#381205';
-  ctx.lineWidth = Math.max(5.5, 9.2 * sc);
-  ctx.beginPath();
-  ctx.ellipse(rimCenter.x, rimCenter.y, rimSpan * 0.56, 5.6 * sc, 0, 0, Math.PI);
-  ctx.stroke();
   ctx.strokeStyle = theme.rimColor;
-  ctx.lineWidth = Math.max(3, 5.4 * sc);
-  ctx.stroke();
-  ctx.strokeStyle = 'rgba(255, 218, 165, 0.65)';
-  ctx.lineWidth = Math.max(1.2, 1.8 * sc);
+  ctx.lineWidth = Math.max(3, 5 * sc);
   ctx.beginPath();
-  ctx.ellipse(rimCenter.x, rimCenter.y - 1.2 * sc, rimSpan * 0.54, 4.8 * sc, 0, 0.15, Math.PI - 0.15);
+  ctx.ellipse(rimCenter.x, rimCenter.y, rimSpan * 0.56, 5.4 * sc, 0, 0, Math.PI);
   ctx.stroke();
-
   ctx.restore();
 }

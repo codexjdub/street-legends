@@ -27,14 +27,24 @@ interface Shockwave {
   color: string;
 }
 
+interface SkidMark {
+  active: boolean;
+  wx: number;
+  wz: number;
+  dir: number;
+  life: number;
+  maxLife: number;
+}
+
 export class EffectsRenderer {
   private particles: Particle[] = [];
   private shockwaves: Shockwave[] = [];
+  private skidMarks: SkidMark[] = [];
   private flashTimer = 0;
   private flashColor = '#FFE066';
 
   constructor() {
-    for (let i = 0; i < 140; i++) {
+    for (let i = 0; i < 160; i++) {
       this.particles.push({
         active: false,
         wx: 0,
@@ -60,6 +70,16 @@ export class EffectsRenderer {
         life: 0,
         maxLife: 0.55,
         color: '#FFE066',
+      });
+    }
+    for (let i = 0; i < 24; i++) {
+      this.skidMarks.push({
+        active: false,
+        wx: 0,
+        wz: 0,
+        dir: 1,
+        life: 0,
+        maxLife: 1.4,
       });
     }
   }
@@ -189,6 +209,34 @@ export class EffectsRenderer {
     }
   }
 
+  emitSkidMark(wx: number, wz: number, dir: number): void {
+    const slot = this.skidMarks.find((m) => !m.active);
+    if (!slot) return;
+    slot.active = true;
+    slot.wx = wx;
+    slot.wz = wz;
+    slot.dir = dir >= 0 ? 1 : -1;
+    slot.life = 1.4;
+    slot.maxLife = 1.4;
+  }
+
+  emitFootDust(wx: number, wz: number, vx = 0, count = 4): void {
+    for (let i = 0; i < count; i++) {
+      this.spawnParticle(
+        wx + (Math.random() - 0.5) * 0.34,
+        0.06,
+        wz + (Math.random() - 0.5) * 0.22,
+        -vx * 0.16 + (Math.random() - 0.5) * 1.15,
+        0.35 + Math.random() * 0.75,
+        (Math.random() - 0.5) * 0.55,
+        0.26 + Math.random() * 0.16,
+        5 + Math.random() * 4.5,
+        i % 2 === 0 ? 'rgba(232, 224, 210, 0.72)' : 'rgba(196, 186, 170, 0.62)',
+        'dust',
+      );
+    }
+  }
+
   triggerFlash(color: string, duration = 0.16): void {
     this.flashColor = color;
     this.flashTimer = duration;
@@ -224,6 +272,9 @@ export class EffectsRenderer {
         p.vy += 1.4 * dt;
       } else if (p.kind === 'spark') {
         p.vy -= 9.5 * dt;
+      } else if (p.kind === 'dust') {
+        p.vx *= Math.pow(0.25, dt);
+        p.vz *= Math.pow(0.25, dt);
       }
     }
 
@@ -237,9 +288,41 @@ export class EffectsRenderer {
       const p = 1 - s.life / s.maxLife;
       s.radius = 0.35 + (s.maxRadius - 0.35) * (1 - Math.pow(1 - p, 2));
     }
+
+    for (const m of this.skidMarks) {
+      if (!m.active) continue;
+      m.life -= dt;
+      if (m.life <= 0) {
+        m.active = false;
+      }
+    }
   }
 
   drawGroundEffects(ctx: CanvasRenderingContext2D, proj: CourtProjection, theme: CourtTheme): void {
+    // Fading dark rubber sneaker skid marks on asphalt cuts & close-outs
+    for (const m of this.skidMarks) {
+      if (!m.active) continue;
+      const a = Math.max(0, m.life / m.maxLife) * 0.46;
+      const p0 = proj.project(m.wx - m.dir * 0.32, 0, m.wz - 0.08);
+      const p1 = proj.project(m.wx + m.dir * 0.28, 0, m.wz + 0.14);
+      const sc = p0.scale;
+      ctx.save();
+      ctx.globalAlpha = a;
+      ctx.strokeStyle = '#121319';
+      ctx.lineCap = 'round';
+      ctx.lineWidth = 4.2 * sc;
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.quadraticCurveTo((p0.x + p1.x) * 0.5, p0.y + 4 * sc, p1.x, p1.y);
+      ctx.stroke();
+      ctx.lineWidth = 2.6 * sc;
+      ctx.beginPath();
+      ctx.moveTo(p0.x - m.dir * 6 * sc, p0.y + 4.5 * sc);
+      ctx.quadraticCurveTo((p0.x + p1.x) * 0.5 - m.dir * 4 * sc, p0.y + 8 * sc, p1.x - m.dir * 5 * sc, p1.y + 3.5 * sc);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     for (const s of this.shockwaves) {
       if (!s.active) continue;
       const a = Math.max(0, s.life / s.maxLife);
@@ -376,11 +459,15 @@ export class EffectsRenderer {
         ctx.beginPath();
         ctx.rect(-sz * 0.5, -sz * 0.2, sz * 1.3, sz * 0.4);
         ctx.fill();
+      } else if (p.kind === 'dust') {
+        ctx.globalAlpha = a * 0.48;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, sz * 0.95, sz * 0.52, 0, 0, Math.PI * 2);
+        ctx.fill();
       } else {
         ctx.beginPath();
         ctx.arc(0, 0, sz * 0.65, 0, Math.PI * 2);
         ctx.fill();
-        if (p.kind === 'dust') ctx.stroke();
       }
       ctx.restore();
     }
@@ -412,7 +499,7 @@ export class EffectsRenderer {
           : callout.tone === 'ice'
             ? '#38BDF8'
             : '#F6F3EB';
-    const textCol = callout.tone === 'crimson' ? '#FFFDF8' : callout.tone === 'gold' ? '#FFFDF8' : '#0D0E14';
+    const textCol = callout.tone === 'chalk' ? '#0D0E14' : '#FFFDF8';
 
     drawStarburst(
       ctx,

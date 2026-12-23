@@ -107,6 +107,8 @@ export function drawComicBall(
   spin: number,
   isFire: boolean,
   inkColor = '#0D0E14',
+  squashX = 1,
+  squashY = 1,
 ): void {
   ctx.save();
   ctx.translate(x, y);
@@ -125,12 +127,13 @@ export function drawComicBall(
     ctx.restore();
   }
 
+  ctx.scale(squashX, squashY);
   ctx.rotate(spin);
 
   // Rich painted leather sphere gradient
   const grad = ctx.createRadialGradient(-r * 0.34, -r * 0.34, r * 0.1, 0, 0, r);
-  grad.addColorStop(0, '#FFA84C');
-  grad.addColorStop(0.42, '#DE641D');
+  grad.addColorStop(0, '#FFB35C');
+  grad.addColorStop(0.4, '#DE641D');
   grad.addColorStop(0.84, '#9B380E');
   grad.addColorStop(1, '#581E06');
   ctx.fillStyle = grad;
@@ -158,6 +161,13 @@ export function drawComicBall(
   ctx.lineTo(0, r);
   ctx.stroke();
   ctx.restore();
+
+  // Subtle painted specular highlight sheen
+  ctx.rotate(-spin);
+  ctx.fillStyle = 'rgba(255, 240, 210, 0.34)';
+  ctx.beginPath();
+  ctx.ellipse(-r * 0.32, -r * 0.34, r * 0.28, r * 0.14, -0.65, 0, Math.PI * 2);
+  ctx.fill();
 
   // Crisp subtle ink rim
   ctx.strokeStyle = inkColor;

@@ -20,7 +20,7 @@ import {
 } from '../render/comicStyle';
 import { drawCourtBackground, drawHoopBack, drawHoopFront } from '../render/CourtRenderer';
 import { EffectsRenderer } from '../render/EffectsRenderer';
-import { drawPlayer } from '../render/PlayerRenderer';
+import { doesPlayerFrameHoldBall, drawPlayer } from '../render/PlayerRenderer';
 import {
   BallState,
   CalloutEvent,
@@ -641,6 +641,7 @@ export class GameEngine {
         if (p.y <= 0) {
           p.y = 0;
           p.vy = 0;
+          this.effects.emitFootDust(p.x, p.z, p.vx, 4);
           if (p.action === 'block' || p.action === 'shoot' || p.action === 'oopCatch') {
             p.action = 'idle';
           }
@@ -902,6 +903,8 @@ export class GameEngine {
     const isHeezay = chosen === 'heezay';
     this.sound.playTrick(isHeezay);
     this.sound.playSqueak();
+    this.effects.emitSkidMark(p.x, p.z, p.facing);
+    this.effects.emitFootDust(p.x, p.z, p.vx, 5);
 
     // Small lateral burst
     p.x += p.facing * 0.45;
@@ -986,6 +989,8 @@ export class GameEngine {
     this.ball.lastTouchIndex = p.index;
     this.ball.isFire = this.gbActiveTeam === p.team || fromOop;
     this.sound.playSqueak();
+    this.effects.emitSkidMark(p.x, p.z, p.facing);
+    this.effects.emitFootDust(p.x, p.z, p.vx, 5);
   }
 
   private updateDunkFlight(p: PlayerState, dt: number): void {
@@ -1026,6 +1031,7 @@ export class GameEngine {
     if (p.actionTimer <= 0) {
       p.y = 0;
       p.action = 'idle';
+      this.effects.emitFootDust(p.x, p.z, 0, 5);
     }
   }
 
@@ -1046,6 +1052,7 @@ export class GameEngine {
 
     launchShot(this.ball, p, targetHoopX, willMake, isThree ? 2 : 1, isGB, 1 - err * 2);
     this.sound.playSqueak();
+    this.effects.emitFootDust(p.x, p.z, p.vx, 3);
   }
 
   private startBlockJump(p: PlayerState): void {
@@ -1053,6 +1060,7 @@ export class GameEngine {
     p.actionTimer = 0.48;
     p.actionDuration = 0.48;
     p.vy = 8.4 + (p.profile.ratings.block - 70) * 0.06;
+    this.effects.emitFootDust(p.x, p.z, p.vx, 4);
   }
 
   private performStealAttempt(p: PlayerState): void {
@@ -1060,6 +1068,7 @@ export class GameEngine {
     p.actionTimer = 0.28;
     p.actionDuration = 0.28;
     p.stealCooldown = 0.7;
+    this.effects.emitSkidMark(p.x, p.z, p.facing);
 
     const oppTeam: 0 | 1 = p.team === 0 ? 1 : 0;
     const carrier = this.players.find((o) => o.team === oppTeam && o.hasBall);
@@ -1192,6 +1201,7 @@ export class GameEngine {
     p2.dunkStyle = 'gamebreaker';
     p2.actionDuration = 1;
     p2.actionTimer = Math.max(0, 1 - dunkT);
+    p2.dunkScored = this.l2Scored;
 
     this.ball.mode = 'HELD';
     this.ball.carrierIndex = p2.index;
@@ -1203,6 +1213,7 @@ export class GameEngine {
 
     if (!this.l2Scored && t >= 0.84) {
       this.l2Scored = true;
+      p2.dunkScored = true;
       this.triggerHoopRim(dir as -1 | 1, 1.9);
       this.effects.emitDunkBurst(targetHoopX, RIM_Y, 0, true);
       this.sound.playDunkBoom(true);
@@ -1286,7 +1297,10 @@ export class GameEngine {
   private makeBallCallbacks() {
     return {
       onDribble: () => {
-        if (this.phase === 'PLAYING') this.sound.playDribble();
+        if (this.phase === 'PLAYING') {
+          this.sound.playDribble();
+        }
+        this.effects.emitFootDust(this.ball.x, this.ball.z, 0, 2);
       },
       onPassCatch: (receiver: PlayerState, isAlleyOop: boolean) => {
         receiver.hasBall = true;
@@ -1435,7 +1449,7 @@ export class GameEngine {
       this.effects.drawSpeedLines(ctx, this.phase === 'GAMEBREAKER_L2' ? 0.85 : 0.45, dir);
     }
 
-    // 3. Ground shockwaves + Alley-Oop lob arc
+    // 3. Ground sneaker skid marks, shockwaves + Alley-Oop lob arc
     this.effects.drawGroundEffects(ctx, this.proj, theme);
     if (this.ball.mode === 'ALLEY_OOP' && this.ball.passTargetIndex >= 0) {
       const tgt = this.players[this.ball.passTargetIndex];
@@ -1452,38 +1466,54 @@ export class GameEngine {
       );
     }
 
-    // 4. Split Hoops Back (drawn behind players/ball)
-    drawHoopBack(ctx, theme, this.proj, -1, this.leftHoop);
-    drawHoopBack(ctx, theme, this.proj, 1, this.rightHoop);
+    // 4. Split Painted Gooseneck Hoops Back (drawn behind players/ball)
+    drawHoopBack(ctx, theme, this.proj, -1, this.leftHoop, this.assets);
+    drawHoopBack(ctx, theme, this.proj, 1, this.rightHoop, this.assets);
 
-    // 5. Depth-sorted illustrated players + painted basketball
+    // 5. Depth-sorted 20-frame hand-painted players + single live basketball
     type DrawItem = { z: number; draw: () => void };
     const items: DrawItem[] = [];
     for (const p of this.players) {
+      const onDefense = this.possession !== p.team;
       items.push({
         z: p.z,
         draw: () =>
-          drawPlayer(ctx, theme, this.proj, p, this.simTime, this.gbActiveTeam === p.team, this.assets),
+          drawPlayer(ctx, theme, this.proj, p, this.simTime, this.gbActiveTeam === p.team, this.assets, onDefense),
       });
     }
-    items.push({
-      z: this.ball.z + 0.08,
-      draw: () => {
-        const bp = this.proj.project(this.ball.x, this.ball.y, this.ball.z);
-        const ground = this.proj.project(this.ball.x, 0, this.ball.z);
-        ctx.fillStyle = 'rgba(0,0,0,0.34)';
-        ctx.beginPath();
-        ctx.ellipse(ground.x, ground.y, 14 * ground.scale, 4 * ground.scale, 0, 0, Math.PI * 2);
-        ctx.fill();
-        drawComicBall(ctx, bp.x, bp.y, 16.5 * bp.scale, this.ball.spin, this.ball.isFire, theme.inkColor);
-      },
-    });
+
+    const carrier = this.ball.carrierIndex >= 0 ? this.players[this.ball.carrierIndex] : null;
+    const hideLiveBall =
+      (this.ball.mode === 'HELD' || this.ball.mode === 'DUNK') &&
+      carrier !== null &&
+      doesPlayerFrameHoldBall(carrier);
+
+    if (!hideLiveBall) {
+      items.push({
+        z: this.ball.z + 0.08,
+        draw: () => {
+          const bp = this.proj.project(this.ball.x, this.ball.y, this.ball.z);
+          const ground = this.proj.project(this.ball.x, 0, this.ball.z);
+          const airScale = Math.max(0.45, 1 - this.ball.y * 0.12);
+          ctx.fillStyle = 'rgba(0,0,0,0.34)';
+          ctx.beginPath();
+          ctx.ellipse(ground.x, ground.y, 14 * ground.scale * airScale, 4 * ground.scale * airScale, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Subtle rubber squash right at asphalt contact
+          const nearFloor = this.ball.y < 0.26 ? Math.max(0, 1 - (this.ball.y - 0.12) / 0.14) : 0;
+          const sqX = 1 + nearFloor * 0.16;
+          const sqY = 1 - nearFloor * 0.14;
+          drawComicBall(ctx, bp.x, bp.y, 16.5 * bp.scale, this.ball.spin, this.ball.isFire, theme.inkColor, sqX, sqY);
+        },
+      });
+    }
     items.sort((a, b) => a.z - b.z);
     for (const item of items) item.draw();
 
-    // 6. Split Hoops Front (ball drops inside chain/nylon net!)
-    drawHoopFront(ctx, theme, this.proj, -1, this.leftHoop);
-    drawHoopFront(ctx, theme, this.proj, 1, this.rightHoop);
+    // 6. Split Hoops Front (ball drops inside metallic chain-link / nylon net!)
+    drawHoopFront(ctx, theme, this.proj, -1, this.leftHoop, this.assets);
+    drawHoopFront(ctx, theme, this.proj, 1, this.rightHoop, this.assets);
 
     // 7. Particles, Rooftop rain, Starburst Callout, Comic Flash
     this.effects.drawParticles(ctx, this.proj, theme);

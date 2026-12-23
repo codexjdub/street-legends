@@ -94,9 +94,12 @@ export function launchShot(
 ): void {
   shooter.hasBall = false;
   shooter.action = 'shoot';
-  shooter.actionTimer = 0.48;
-  shooter.actionDuration = 0.48;
+  shooter.actionTimer = 0.52;
+  shooter.actionDuration = 0.52;
   shooter.facing = targetHoopX >= shooter.x ? 1 : -1;
+  if (shooter.y <= 0.05) {
+    shooter.vy = Math.max(shooter.vy, 5.2);
+  }
 
   ball.mode = 'SHOT';
   ball.carrierIndex = -1;
@@ -113,8 +116,8 @@ export function launchShot(
   ball.shotScored = false;
   ball.isFire = isGamebreaker;
 
-  const sx = shooter.x + shooter.facing * 0.25;
-  const sy = shooter.y + 2.35;
+  const sx = shooter.x + shooter.facing * 0.28;
+  const sy = shooter.y + 2.38;
   const sz = shooter.z;
   ball.x = sx;
   ball.y = sy;
@@ -173,9 +176,8 @@ export function updateBall(
 
     if (ball.mode === 'DUNK') {
       const t = carrier.actionDuration > 0 ? 1 - carrier.actionTimer / carrier.actionDuration : 0;
-      // Match sprite frame 3 (cocked back behind head -> slamming forward toward rim)
-      const handX = t < 0.65 ? -0.68 + t * 1.1 : 0.35 + (t - 0.65) * 1.0;
-      const handY = t < 0.65 ? 2.48 - t * 0.25 : 2.25 - (t - 0.65) * 0.6;
+      const handX = t < 0.65 ? -0.58 + t * 1.05 : 0.38 + (t - 0.65) * 0.9;
+      const handY = t < 0.65 ? 2.45 - t * 0.22 : 2.25 - (t - 0.65) * 0.55;
       ball.x = carrier.x + carrier.facing * handX;
       ball.y = carrier.y + handY;
       ball.z = carrier.z + 0.04;
@@ -183,40 +185,45 @@ export function updateBall(
       return;
     }
 
-    // Rhythmic dribble bounce synced to movement
+    // Crisp gravity-parabola dribble bounce synced to movement
     const prevPhase = carrier.dribblePhase;
     const speed = Math.hypot(carrier.vx, carrier.vz);
-    carrier.dribblePhase += dt * (speed > 0.6 ? 11.5 : 7.0);
+    carrier.dribblePhase += dt * (speed > 0.6 ? 11.2 : 6.8);
     if (
       carrier.y < 0.08 &&
       (carrier.action === 'idle' || carrier.action === 'run') &&
       Math.floor(prevPhase / Math.PI) !== Math.floor(carrier.dribblePhase / Math.PI)
     ) {
-      if (Math.sin(carrier.dribblePhase) > 0) cb.onDribble();
+      cb.onDribble();
     }
 
-    const bounce = Math.abs(Math.sin(carrier.dribblePhase));
-    let handOffsetX = carrier.facing * 0.72;
-    let handY = 0.2 + bounce * 1.05;
+    const u = ((carrier.dribblePhase % Math.PI) + Math.PI) % Math.PI / Math.PI;
+    // Gravity parabola: sharp V-snap off the asphalt (u≈0,1), smooth float into palm (u≈0.5)
+    const parabola = 1 - Math.pow(2 * u - 1, 2);
+    const bounceHeight = speed > 0.6 ? 0.98 : 0.86;
+    let handOffsetX = carrier.facing * (speed > 0.6 ? 0.64 : 0.56);
+    let handY = BALL_RADIUS + parabola * bounceHeight;
 
     if (carrier.action === 'trick') {
       const p = carrier.actionDuration > 0 ? 1 - carrier.actionTimer / carrier.actionDuration : 0;
-      if (carrier.trickType === 'crossover') {
-        handOffsetX = carrier.facing * (0.68 - Math.sin(p * Math.PI) * 1.15);
-        handY = 0.32 + Math.abs(Math.cos(p * Math.PI * 2)) * 0.52;
+      if (carrier.trickType === 'crossover' || carrier.trickType === 'shamgod') {
+        // Low explosive V-dribble crossover sweep across body
+        handOffsetX = carrier.facing * (0.64 - Math.sin(p * Math.PI) * 1.18);
+        const vu = ((p * 2) % 1);
+        handY = BALL_RADIUS + (1 - Math.pow(2 * vu - 1, 2)) * 0.56;
       } else if (carrier.trickType === 'heezay') {
-        handOffsetX = carrier.facing * 0.4;
-        handY = 2.2 + Math.sin(p * Math.PI) * 0.42;
+        handOffsetX = carrier.facing * 0.42;
+        handY = 2.18 + Math.sin(p * Math.PI) * 0.44;
       } else {
-        handOffsetX = carrier.facing * Math.cos(p * Math.PI * 2) * 0.68;
-        handY = 0.78;
+        handOffsetX = carrier.facing * Math.cos(p * Math.PI * 2) * 0.66;
+        handY = 0.64 + Math.abs(Math.sin(p * Math.PI * 2)) * 0.34;
       }
     } else if (carrier.action === 'pumpFake' || carrier.action === 'gather') {
-      handOffsetX = carrier.facing * 0.52;
-      handY = carrier.y + 1.48;
+      handOffsetX = carrier.facing * 0.5;
+      handY = carrier.y + 1.52;
     } else if (carrier.action === 'shoot') {
-      handOffsetX = carrier.facing * 0.42;
-      handY = carrier.y + 2.55;
+      handOffsetX = carrier.facing * 0.4;
+      handY = carrier.y + 2.48;
     } else if (carrier.y > 0.08) {
       handOffsetX = carrier.facing * 0.48;
       handY = carrier.y + 2.0;
@@ -225,7 +232,7 @@ export function updateBall(
     ball.x = carrier.x + handOffsetX;
     ball.y = handY;
     ball.z = carrier.z + 0.06;
-    ball.spin += dt * (speed > 0.6 ? 10 : 5);
+    ball.spin += dt * (speed > 0.6 ? 11.5 : 5.5) * carrier.facing;
     return;
   }
 
