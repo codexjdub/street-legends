@@ -20,7 +20,7 @@ import {
 } from '../render/comicStyle';
 import { drawCourtBackground, drawHoopBack, drawHoopFront } from '../render/CourtRenderer';
 import { EffectsRenderer } from '../render/EffectsRenderer';
-import { doesPlayerFrameHoldBall, drawPlayer } from '../render/PlayerRenderer';
+import { drawPlayer, getPlayerHandScreenPos, shouldLockBallToHand } from '../render/PlayerRenderer';
 import {
   BallState,
   CalloutEvent,
@@ -738,8 +738,11 @@ export class GameEngine {
     p.isSprinting = canSprint && (Math.abs(input.moveX) > 0.1 || Math.abs(input.moveZ) > 0.1);
     const speed = speedBase * (p.isSprinting ? 1.44 : 1.0) * gbBonus;
 
-    p.vx = input.moveX * speed;
-    p.vz = input.moveZ * speed * 0.85;
+    const targetVx = input.moveX * speed;
+    const targetVz = input.moveZ * speed * 0.85;
+    const accel = Math.min(1, dt * 14);
+    p.vx += (targetVx - p.vx) * accel;
+    p.vz += (targetVz - p.vz) * accel;
     p.x += p.vx * dt;
     p.z += p.vz * dt;
 
@@ -749,9 +752,10 @@ export class GameEngine {
       p.turbo = Math.min(100, p.turbo + dt * 16);
     }
 
-    const moving = Math.hypot(p.vx, p.vz) > 0.3;
+    const actualSpeed = Math.hypot(p.vx, p.vz);
+    const moving = actualSpeed > 0.32;
     if (moving) {
-      p.stridePhase += dt * (p.isSprinting ? 14 : 9.5);
+      p.stridePhase += dt * (2.6 + actualSpeed * 1.48);
       if (Math.abs(input.moveX) > 0.15) p.facing = input.moveX > 0 ? 1 : -1;
       if (p.actionTimer <= 0 && p.y <= 0.02) p.action = 'run';
     } else if (p.actionTimer <= 0 && p.y <= 0.02) {
@@ -822,16 +826,20 @@ export class GameEngine {
     p.isSprinting = ai.turbo && p.turbo > 6;
     const speed = speedBase * (p.isSprinting ? 1.38 : 1.0) * gbBonus;
 
-    p.vx = ai.moveX * speed;
-    p.vz = ai.moveZ * speed * 0.85;
+    const targetVx = ai.moveX * speed;
+    const targetVz = ai.moveZ * speed * 0.85;
+    const accel = Math.min(1, dt * 10);
+    p.vx += (targetVx - p.vx) * accel;
+    p.vz += (targetVz - p.vz) * accel;
     p.x += p.vx * dt;
     p.z += p.vz * dt;
 
     if (p.isSprinting) p.turbo = Math.max(0, p.turbo - dt * 18);
     else p.turbo = Math.min(100, p.turbo + dt * 14);
 
-    if (Math.hypot(p.vx, p.vz) > 0.3) {
-      p.stridePhase += dt * (p.isSprinting ? 13 : 9);
+    const actualSpeed = Math.hypot(p.vx, p.vz);
+    if (actualSpeed > 0.32) {
+      p.stridePhase += dt * (2.5 + actualSpeed * 1.45);
       if (Math.abs(ai.moveX) > 0.12) p.facing = ai.moveX > 0 ? 1 : -1;
       if (p.actionTimer <= 0 && p.y <= 0.02) p.action = 'run';
     } else if (p.actionTimer <= 0 && p.y <= 0.02) {
@@ -1470,7 +1478,7 @@ export class GameEngine {
     drawHoopBack(ctx, theme, this.proj, -1, this.leftHoop, this.assets);
     drawHoopBack(ctx, theme, this.proj, 1, this.rightHoop, this.assets);
 
-    // 5. Depth-sorted 20-frame hand-painted players + single live basketball
+    // 5. Depth-sorted 116-frame cel-shaded 3D-mocap players + live 3D-hand-tracked basketball
     type DrawItem = { z: number; draw: () => void };
     const items: DrawItem[] = [];
     for (const p of this.players) {
@@ -1483,31 +1491,69 @@ export class GameEngine {
     }
 
     const carrier = this.ball.carrierIndex >= 0 ? this.players[this.ball.carrierIndex] : null;
-    const hideLiveBall =
-      (this.ball.mode === 'HELD' || this.ball.mode === 'DUNK') &&
-      carrier !== null &&
-      doesPlayerFrameHoldBall(carrier);
+    items.push({
+      z: carrier && (this.ball.mode === 'HELD' || this.ball.mode === 'DUNK') ? carrier.z + 0.08 : this.ball.z + 0.08,
+      draw: () => {
+        const bp = this.proj.project(this.ball.x, this.ball.y, this.ball.z);
+        const ground = this.proj.project(this.ball.x, 0, this.ball.z);
+        let drawX = bp.x;
+        let drawY = bp.y;
+        let ballScale = bp.scale;
+        let shadowX = ground.x;
+        let shadowY = ground.y;
+        let floorProximity = this.ball.y < 0.26 ? Math.max(0, 1 - (this.ball.y - 0.12) / 0.14) : 0;
 
-    if (!hideLiveBall) {
-      items.push({
-        z: this.ball.z + 0.08,
-        draw: () => {
-          const bp = this.proj.project(this.ball.x, this.ball.y, this.ball.z);
-          const ground = this.proj.project(this.ball.x, 0, this.ball.z);
-          const airScale = Math.max(0.45, 1 - this.ball.y * 0.12);
-          ctx.fillStyle = 'rgba(0,0,0,0.34)';
-          ctx.beginPath();
-          ctx.ellipse(ground.x, ground.y, 14 * ground.scale * airScale, 4 * ground.scale * airScale, 0, 0, Math.PI * 2);
-          ctx.fill();
+        if (carrier && (this.ball.mode === 'HELD' || this.ball.mode === 'DUNK')) {
+          const hand = getPlayerHandScreenPos(
+            this.proj,
+            carrier,
+            this.simTime,
+            this.assets,
+            this.possession !== carrier.team,
+          );
+          if (hand) {
+            const cGround = this.proj.project(carrier.x, 0, carrier.z);
+            ballScale = cGround.scale;
+            if (shouldLockBallToHand(carrier)) {
+              drawX = hand.x;
+              drawY = hand.y;
+              shadowX = hand.x;
+              shadowY = cGround.y;
+              floorProximity = 0;
+            } else {
+              // Crisp gravity-parabola bounce between asphalt floor and exact 3D hand!
+              const floorY = cGround.y - 14.5 * cGround.scale;
+              const u = (((carrier.dribblePhase % Math.PI) + Math.PI) % Math.PI) / Math.PI;
+              const parabola = 1 - Math.pow(2 * u - 1, 2);
+              const crossOffset =
+                carrier.action === 'trick' && carrier.actionDuration > 0
+                  ? -Math.sin((1 - carrier.actionTimer / carrier.actionDuration) * Math.PI) *
+                    carrier.facing *
+                    22 *
+                    cGround.scale
+                  : 0;
+              drawX = hand.x + carrier.facing * 5 * cGround.scale + crossOffset;
+              const peakY = Math.min(floorY - 24 * cGround.scale, hand.y + 4 * cGround.scale);
+              drawY = floorY + (peakY - floorY) * parabola;
+              shadowX = drawX;
+              shadowY = cGround.y + 2 * cGround.scale;
+              floorProximity = Math.max(0, 1 - parabola / 0.18);
+            }
+          }
+        }
 
-          // Subtle rubber squash right at asphalt contact
-          const nearFloor = this.ball.y < 0.26 ? Math.max(0, 1 - (this.ball.y - 0.12) / 0.14) : 0;
-          const sqX = 1 + nearFloor * 0.16;
-          const sqY = 1 - nearFloor * 0.14;
-          drawComicBall(ctx, bp.x, bp.y, 16.5 * bp.scale, this.ball.spin, this.ball.isFire, theme.inkColor, sqX, sqY);
-        },
-      });
-    }
+        const heightAboveFloor = Math.max(0, (shadowY - drawY) / Math.max(0.25, ballScale * 80));
+        const airScale = Math.max(0.45, 1 - heightAboveFloor * 0.18);
+        ctx.fillStyle = 'rgba(0,0,0,0.34)';
+        ctx.beginPath();
+        ctx.ellipse(shadowX, shadowY, 14 * ballScale * airScale, 4 * ballScale * airScale, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        const sqX = 1 + floorProximity * 0.16;
+        const sqY = 1 - floorProximity * 0.14;
+        drawComicBall(ctx, drawX, drawY, 16.5 * ballScale, this.ball.spin, this.ball.isFire, theme.inkColor, sqX, sqY);
+      },
+    });
     items.sort((a, b) => a.z - b.z);
     for (const item of items) item.draw();
 

@@ -1,12 +1,21 @@
 import { COURT_ORDER, ROSTER } from '../roster';
 import { CourtId } from '../types';
 
-export interface SpriteFrameMeta {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  cx: number;
+export type ClipName = 'run' | 'drib' | 'xov' | 'def' | 'blk' | 'js' | 'dk' | 'idle' | 'stb';
+
+export interface ClipMeta {
+  start: number;
+  count: number;
+  fps: number;
+}
+
+export interface ClipFrameRect {
+  sx: number;
+  sy: number;
+  sw: number;
+  sh: number;
+  footY: number;
+  hand: [number, number];
 }
 
 export interface HoopAssetMeta {
@@ -20,8 +29,15 @@ export interface HoopAssetMeta {
   rimY: number;
 }
 
-interface AtlasesManifest {
-  players: Record<string, Record<string, SpriteFrameMeta>>;
+interface GridAtlasesManifest {
+  format: 'grid3d';
+  fw: number;
+  fh: number;
+  cols: number;
+  rows: number;
+  footY: number;
+  clips: Record<ClipName, ClipMeta>;
+  hands: Record<string, Array<[number, number]>>;
   hoop: HoopAssetMeta;
 }
 
@@ -32,7 +48,7 @@ export class AssetStore {
   private readySprites = new Set<string>();
   private hoopImg: HTMLImageElement;
   private hoopReady = false;
-  private manifest: AtlasesManifest | null = null;
+  private manifest: GridAtlasesManifest | null = null;
 
   constructor() {
     for (const id of COURT_ORDER) {
@@ -64,8 +80,8 @@ export class AssetStore {
 
     fetch('./assets/sprites/atlases.json')
       .then((res) => (res.ok ? res.json() : null))
-      .then((data: AtlasesManifest | null) => {
-        if (data && data.players && data.hoop) {
+      .then((data: GridAtlasesManifest | null) => {
+        if (data && data.format === 'grid3d' && data.clips && data.hoop) {
           this.manifest = data;
         }
       })
@@ -84,8 +100,28 @@ export class AssetStore {
     return this.sprites.get(playerId) ?? null;
   }
 
-  getFrameMeta(playerId: string, frameName: string): SpriteFrameMeta | null {
-    return this.manifest?.players[playerId]?.[frameName] ?? null;
+  getClipMeta(clip: ClipName): ClipMeta | null {
+    return this.manifest?.clips[clip] ?? null;
+  }
+
+  getClipFrame(playerId: string, clip: ClipName, localFrameIndex: number): ClipFrameRect | null {
+    const m = this.manifest;
+    if (!m) return null;
+    const cm = m.clips[clip];
+    if (!cm || cm.count <= 0) return null;
+    const idxInClip = ((Math.floor(localFrameIndex) % cm.count) + cm.count) % cm.count;
+    const globalIdx = cm.start + idxInClip;
+    const col = globalIdx % m.cols;
+    const row = Math.floor(globalIdx / m.cols);
+    const hand = m.hands[playerId]?.[globalIdx] ?? [0.58, 0.52];
+    return {
+      sx: col * m.fw,
+      sy: row * m.fh,
+      sw: m.fw,
+      sh: m.fh,
+      footY: m.footY,
+      hand,
+    };
   }
 
   getHoop(): { img: HTMLImageElement; meta: HoopAssetMeta } | null {
