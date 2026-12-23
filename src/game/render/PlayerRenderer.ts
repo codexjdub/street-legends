@@ -373,9 +373,9 @@ export function drawPlayer(
   ctx.restore();
 
   // Helper to apply athlete transform (including midair NBA Jam front-flip!)
-  const applyAthleteTransform = (ax: number, ay: number) => {
+  const applyAthleteTransform = (ax: number, ay: number, scaleYMult = 1) => {
     ctx.translate(ax, ay);
-    ctx.scale(tr.sx, tr.sy);
+    ctx.scale(tr.sx, tr.sy * scaleYMult);
     ctx.rotate(tr.tilt);
     if (tr.midFlipAngle !== 0) {
       const cy = -tr.drawH * 0.48;
@@ -385,8 +385,52 @@ export function drawPlayer(
     }
   };
 
-  // 2. Render 116-frame 3D->2D cel-shaded Spider-Verse mocap athlete (+ optional NBA Jam Big Head!)
+  // Dynamic NBA Jam 2010 expression: fierce ROAR face during dunks, blocks, shoves, fire & stumbles!
+  const expression =
+    p.isOnFire ||
+    p.action === 'dunk' ||
+    p.action === 'oopCatch' ||
+    p.action === 'block' ||
+    p.action === 'shove' ||
+    p.action === 'stumble' ||
+    p.action === 'gbPose' ||
+    p.action === 'celebrate'
+      ? 'roar'
+      : 'normal';
+  const jamHead = assets.getJamHead(p.profile.id, expression);
+
+  const drawBodyAndJamHead = () => {
+    if (!atlas || !rect) return;
+    ctx.drawImage(atlas, rect.sx, rect.sy, rect.sw, rect.sh, tr.ox, tr.oy, tr.drawW, tr.drawH);
+    if (jamHead) {
+      const hx = tr.ox + rect.head[0] * tr.drawW;
+      const hy = tr.oy + rect.head[1] * tr.drawH;
+      const headSize = (bigHeadMode ? 88 : 54) * tr.sc;
+      ctx.drawImage(
+        jamHead.img,
+        jamHead.sx,
+        jamHead.sy,
+        jamHead.sw,
+        jamHead.sh,
+        hx - headSize * 0.48,
+        hy - headSize * 0.61,
+        headSize,
+        headSize,
+      );
+    }
+  };
+
+  // 2. Render glossy hardwood floor reflection on Jam Arena + muscular 116-frame 3D->2D PBR athlete + illustrated head!
   if (atlas && rect) {
+    if (theme.id === 'arena') {
+      const reflAlpha = Math.max(0.05, 0.22 - p.y * 0.055);
+      ctx.save();
+      ctx.globalAlpha = reflAlpha;
+      applyAthleteTransform(tr.groundX, tr.groundY + 4 * tr.groundScale, -0.5);
+      drawBodyAndJamHead();
+      ctx.restore();
+    }
+
     const showDunkGhost = p.action === 'dunk' && !p.dunkScored && frame >= 2 && frame <= 14;
     const showTrickGhost = (p.action === 'trick' && frame >= 3 && frame <= 10) || p.isOnFire;
     if (showDunkGhost || showTrickGhost) {
@@ -404,25 +448,14 @@ export function drawPlayer(
             : p.team === 0
               ? 'sepia(0.8) saturate(2.5) hue-rotate(-8deg)'
               : 'sepia(0.7) saturate(2.5) hue-rotate(-38deg)';
-        ctx.drawImage(atlas, rect.sx, rect.sy, rect.sw, rect.sh, tr.ox, tr.oy, tr.drawW, tr.drawH);
+        drawBodyAndJamHead();
         ctx.restore();
       }
     }
 
     ctx.save();
     applyAthleteTransform(tr.anchorX, tr.anchorY);
-    ctx.drawImage(atlas, rect.sx, rect.sy, rect.sw, rect.sh, tr.ox, tr.oy, tr.drawW, tr.drawH);
-
-    // Classic NBA JAM BIG HEAD MODE! Exact cel-shaded 3D athlete head locked to 3D head bone!
-    if (bigHeadMode) {
-      const bh = assets.getBigHead(p.profile.id);
-      if (bh) {
-        const hx = tr.ox + rect.head[0] * tr.drawW;
-        const hy = tr.oy + rect.head[1] * tr.drawH;
-        const headSize = 84 * tr.sc;
-        ctx.drawImage(bh.img, bh.sx, bh.sy, bh.sw, bh.sh, hx - headSize * 0.5, hy - headSize * 0.54, headSize, headSize);
-      }
-    }
+    drawBodyAndJamHead();
     ctx.restore();
   } else {
     ctx.save();
@@ -439,7 +472,7 @@ export function drawPlayer(
 
   // 3. Floating name badge above user-controlled player (or ON FIRE badge!)
   if (p.isUserControlled || p.isOnFire) {
-    const tagY = tr.footWorldY - (bigHeadMode ? 222 : 200) * tr.sc;
+    const tagY = tr.footWorldY - (bigHeadMode ? 228 : 204) * tr.sc;
     ctx.save();
     ctx.font = '800 12px "Space Grotesk", system-ui, sans-serif';
     ctx.textAlign = 'center';

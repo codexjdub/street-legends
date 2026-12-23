@@ -19,7 +19,9 @@ export interface ClipFrameRect {
   head: [number, number];
 }
 
-export interface BigHeadRect {
+export type JamHeadExpression = 'normal' | 'roar';
+
+export interface JamHeadRect {
   img: HTMLImageElement;
   sx: number;
   sy: number;
@@ -47,8 +49,8 @@ interface GridAtlasesManifest {
   footY: number;
   clips: Record<ClipName, ClipMeta>;
   hands: Record<string, Array<[number, number]>>;
-  headAnchors?: Array<[number, number]>;
-  bigHeads?: { cell: number; order: string[] };
+  headAnchors?: Record<string, Array<[number, number]>> | Array<[number, number]>;
+  jamHeads?: { cell: number; order: string[] };
   hoop: HoopAssetMeta;
 }
 
@@ -59,8 +61,8 @@ export class AssetStore {
   private readySprites = new Set<string>();
   private hoopImg: HTMLImageElement;
   private hoopReady = false;
-  private bigHeadsImg: HTMLImageElement;
-  private bigHeadsReady = false;
+  private jamHeadsImg: HTMLImageElement;
+  private jamHeadsReady = false;
   private manifest: GridAtlasesManifest | null = null;
 
   constructor() {
@@ -91,12 +93,12 @@ export class AssetStore {
     };
     this.hoopImg.src = './assets/hoop_painted.webp';
 
-    this.bigHeadsImg = new Image();
-    this.bigHeadsImg.decoding = 'async';
-    this.bigHeadsImg.onload = () => {
-      this.bigHeadsReady = true;
+    this.jamHeadsImg = new Image();
+    this.jamHeadsImg.decoding = 'async';
+    this.jamHeadsImg.onload = () => {
+      this.jamHeadsReady = true;
     };
-    this.bigHeadsImg.src = './assets/sprites/big_heads.webp';
+    this.jamHeadsImg.src = './assets/sprites/jam_heads.webp';
 
     fetch('./assets/sprites/atlases.json')
       .then((res) => (res.ok ? res.json() : null))
@@ -134,7 +136,9 @@ export class AssetStore {
     const col = globalIdx % m.cols;
     const row = Math.floor(globalIdx / m.cols);
     const hand = m.hands[playerId]?.[globalIdx] ?? [0.58, 0.52];
-    const head = m.headAnchors?.[globalIdx] ?? [0.5, 0.24];
+    const head = Array.isArray(m.headAnchors)
+      ? (m.headAnchors[globalIdx] ?? [0.5, 0.24])
+      : (m.headAnchors?.[playerId]?.[globalIdx] ?? [0.5, 0.24]);
     return {
       sx: col * m.fw,
       sy: row * m.fh,
@@ -146,15 +150,15 @@ export class AssetStore {
     };
   }
 
-  getBigHead(playerId: string): BigHeadRect | null {
-    if (!this.bigHeadsReady || !this.manifest?.bigHeads) return null;
-    const idx = this.manifest.bigHeads.order.indexOf(playerId);
+  getJamHead(playerId: string, expression: JamHeadExpression = 'normal'): JamHeadRect | null {
+    if (!this.jamHeadsReady || !this.manifest?.jamHeads) return null;
+    const idx = this.manifest.jamHeads.order.indexOf(playerId);
     if (idx < 0) return null;
-    const cell = this.manifest.bigHeads.cell;
+    const cell = this.manifest.jamHeads.cell;
     return {
-      img: this.bigHeadsImg,
+      img: this.jamHeadsImg,
       sx: idx * cell,
-      sy: 0,
+      sy: expression === 'roar' ? cell : 0,
       sw: cell,
       sh: cell,
     };
