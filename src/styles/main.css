@@ -30,10 +30,18 @@ body,
   user-select: none;
 }
 
+#game-canvas-3d {
+  position: fixed;
+  inset: 0;
+  display: block;
+  z-index: 0;
+}
+
 #game-canvas {
   position: fixed;
   inset: 0;
   display: block;
+  z-index: 1;
 }
 
 #hud-root {

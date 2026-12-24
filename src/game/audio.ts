@@ -190,38 +190,63 @@ export class SoundEngine {
   playDribble(): void {
     if (!this.ctx || this.muted || this.ctx.state !== 'running') return;
     const t = this.ctx.currentTime;
+    // Deep leather basketball thump + crisp hardwood slap
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = 'sine';
-    const base = 135 + Math.random() * 20;
+    const base = 148 + Math.random() * 18;
     osc.frequency.setValueAtTime(base, t);
-    osc.frequency.exponentialRampToValueAtTime(52, t + 0.08);
-    gain.gain.setValueAtTime(0.16, t);
-    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
+    osc.frequency.exponentialRampToValueAtTime(48, t + 0.085);
+    gain.gain.setValueAtTime(0.22, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
     osc.connect(gain);
     gain.connect(this.ctx.destination);
     osc.start(t);
-    osc.stop(t + 0.1);
+    osc.stop(t + 0.11);
+
+    if (this.noiseBuffer) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1150, t);
+      bp.Q.setValueAtTime(2.0, t);
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.06, t);
+      ng.gain.exponentialRampToValueAtTime(0.001, t + 0.032);
+      src.connect(bp);
+      bp.connect(ng);
+      ng.connect(this.ctx.destination);
+      src.start(t);
+      src.stop(t + 0.04);
+    }
   }
 
   playSqueak(): void {
     if (!this.ctx || this.muted || this.ctx.state !== 'running') return;
     const t = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(1950 + Math.random() * 400, t);
-    osc.frequency.exponentialRampToValueAtTime(2600, t + 0.055);
-    gain.gain.setValueAtTime(0.025, t);
-    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.07);
-    const bp = this.ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(2400, t);
-    osc.connect(bp);
-    bp.connect(gain);
-    gain.connect(this.ctx.destination);
-    osc.start(t);
-    osc.stop(t + 0.08);
+    // Authentic rubber-on-hardwood sneaker chirp (subtle double-chirp)
+    const chirps = Math.random() > 0.45 ? [0, 0.055] : [0];
+    for (const off of chirps) {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      const f0 = 2150 + Math.random() * 520;
+      osc.frequency.setValueAtTime(f0, t + off);
+      osc.frequency.exponentialRampToValueAtTime(f0 * 1.32, t + off + 0.035);
+      osc.frequency.exponentialRampToValueAtTime(f0 * 0.92, t + off + 0.065);
+      gain.gain.setValueAtTime(0.042, t + off);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + off + 0.07);
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(2700, t + off);
+      bp.Q.setValueAtTime(4.2, t + off);
+      osc.connect(bp);
+      bp.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(t + off);
+      osc.stop(t + off + 0.075);
+    }
   }
 
   playTrick(isHeezay = false): void {
@@ -230,7 +255,6 @@ export class SoundEngine {
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     if (isHeezay) {
-      // Comedic hollow bonk!
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(420, t);
       osc.frequency.exponentialRampToValueAtTime(160, t + 0.12);
@@ -239,9 +263,10 @@ export class SoundEngine {
     } else {
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(280, t);
-      osc.frequency.exponentialRampToValueAtTime(620, t + 0.11);
-      gain.gain.setValueAtTime(0.14, t);
+      osc.frequency.exponentialRampToValueAtTime(640, t + 0.11);
+      gain.gain.setValueAtTime(0.15, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.13);
+      this.playSqueak();
     }
     osc.connect(gain);
     gain.connect(this.ctx.destination);
@@ -249,63 +274,101 @@ export class SoundEngine {
     osc.stop(t + 0.17);
   }
 
-  playSwish(): void {
+  playSwish(isChain = false): void {
     if (!this.ctx || this.muted || this.ctx.state !== 'running' || !this.noiseBuffer) return;
     const t = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
     const bp = this.ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(3400, t);
-    bp.frequency.exponentialRampToValueAtTime(1800, t + 0.2);
-    bp.Q.setValueAtTime(1.6, t);
+    bp.frequency.setValueAtTime(isChain ? 5200 : 3600, t);
+    bp.frequency.exponentialRampToValueAtTime(isChain ? 2600 : 1700, t + 0.22);
+    bp.Q.setValueAtTime(isChain ? 2.8 : 1.5, t);
     const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(0.22, t);
-    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
+    gain.gain.setValueAtTime(0.28, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.26);
     src.connect(bp);
     bp.connect(gain);
     gain.connect(this.ctx.destination);
     src.start(t);
-    src.stop(t + 0.25);
+    src.stop(t + 0.28);
+
+    if (isChain) {
+      for (let i = 0; i < 4; i++) {
+        const osc = this.ctx.createOscillator();
+        const cg = this.ctx.createGain();
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(2800 + i * 620, t + i * 0.032);
+        cg.gain.setValueAtTime(0.025, t + i * 0.032);
+        cg.gain.exponentialRampToValueAtTime(0.001, t + i * 0.032 + 0.08);
+        osc.connect(cg);
+        cg.connect(this.ctx.destination);
+        osc.start(t + i * 0.032);
+        osc.stop(t + i * 0.032 + 0.09);
+      }
+    }
   }
 
   playRimClang(): void {
     if (!this.ctx || this.muted || this.ctx.state !== 'running') return;
     const t = this.ctx.currentTime;
-    for (const freq of [340, 515, 790]) {
+    // Heavy steel breakaway-rim ring + spring rattle
+    for (const [freq, dur, vol] of [
+      [295, 0.24, 0.075],
+      [485, 0.2, 0.06],
+      [790, 0.16, 0.045],
+      [1240, 0.12, 0.03],
+    ]) {
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
-      osc.type = 'square';
+      osc.type = 'triangle';
       osc.frequency.setValueAtTime(freq, t);
-      gain.gain.setValueAtTime(0.045, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.94, t + dur);
+      gain.gain.setValueAtTime(vol, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
       osc.connect(gain);
       gain.connect(this.ctx.destination);
       osc.start(t);
-      osc.stop(t + 0.18);
+      osc.stop(t + dur + 0.02);
     }
   }
 
   playDunkBoom(isGamebreaker = false): void {
     if (!this.ctx || this.muted || this.ctx.state !== 'running') return;
     const t = this.ctx.currentTime;
+    // Sub-bass arena slam + breakaway rim rattle + swelling crowd roar!
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(isGamebreaker ? 115 : 140, t);
-    osc.frequency.exponentialRampToValueAtTime(28, t + (isGamebreaker ? 0.45 : 0.3));
+    osc.frequency.setValueAtTime(isGamebreaker ? 128 : 155, t);
+    osc.frequency.exponentialRampToValueAtTime(26, t + (isGamebreaker ? 0.52 : 0.36));
     const lp = this.ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(420, t);
-    gain.gain.setValueAtTime(isGamebreaker ? 0.36 : 0.26, t);
-    gain.gain.exponentialRampToValueAtTime(0.001, t + (isGamebreaker ? 0.5 : 0.32));
+    lp.frequency.setValueAtTime(480, t);
+    gain.gain.setValueAtTime(isGamebreaker ? 0.42 : 0.32, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + (isGamebreaker ? 0.56 : 0.38));
     osc.connect(lp);
     lp.connect(gain);
     gain.connect(this.ctx.destination);
     osc.start(t);
-    osc.stop(t + 0.52);
+    osc.stop(t + 0.58);
+
+    // Backboard glass thud
+    const thud = this.ctx.createOscillator();
+    const tg = this.ctx.createGain();
+    thud.type = 'sine';
+    thud.frequency.setValueAtTime(92, t + 0.02);
+    thud.frequency.exponentialRampToValueAtTime(34, t + 0.2);
+    tg.gain.setValueAtTime(0.28, t + 0.02);
+    tg.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+    thud.connect(tg);
+    tg.connect(this.ctx.destination);
+    thud.start(t + 0.02);
+    thud.stop(t + 0.24);
+
     this.playRimClang();
-    this.playCrowdRoar(isGamebreaker ? 0.24 : 0.14);
+    this.playSwish(false);
+    this.playCrowdRoar(isGamebreaker ? 0.32 : 0.22);
   }
 
   playBlock(): void {
@@ -315,15 +378,16 @@ export class SoundEngine {
     src.buffer = this.noiseBuffer;
     const lp = this.ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(1400, t);
+    lp.frequency.setValueAtTime(1600, t);
     const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(0.32, t);
-    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+    gain.gain.setValueAtTime(0.36, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
     src.connect(lp);
     lp.connect(gain);
     gain.connect(this.ctx.destination);
     src.start(t);
-    src.stop(t + 0.14);
+    src.stop(t + 0.16);
+    this.playCrowdRoar(0.16);
   }
 
   playAnkleBreaker(): void {
@@ -340,7 +404,8 @@ export class SoundEngine {
     gain.connect(this.ctx.destination);
     osc.start(t);
     osc.stop(t + 0.3);
-    this.playCrowdRoar(0.12);
+    this.playSqueak();
+    this.playCrowdRoar(0.18);
   }
 
   playGamebreaker(): void {
@@ -351,33 +416,39 @@ export class SoundEngine {
     sub.type = 'sine';
     sub.frequency.setValueAtTime(95, t);
     sub.frequency.exponentialRampToValueAtTime(32, t + 0.65);
-    g.gain.setValueAtTime(0.35, t);
+    g.gain.setValueAtTime(0.38, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.72);
     sub.connect(g);
     g.connect(this.ctx.destination);
     sub.start(t);
     sub.stop(t + 0.75);
-    this.playCrowdRoar(0.26);
+    this.playCrowdRoar(0.32);
   }
 
-  playCrowdRoar(vol = 0.16): void {
+  playCrowdRoar(vol = 0.2): void {
     if (!this.ctx || this.muted || this.ctx.state !== 'running' || !this.noiseBuffer) return;
     const t = this.ctx.currentTime;
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
-    const bp = this.ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(920, t);
-    bp.Q.setValueAtTime(0.7, t);
-    const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(0.001, t);
-    gain.gain.linearRampToValueAtTime(vol, t + 0.14);
-    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.95);
-    src.connect(bp);
-    bp.connect(gain);
-    gain.connect(this.ctx.destination);
-    src.start(t);
-    src.stop(t + 1.0);
+    // Dual-band arena crowd swell (low stadium rumble + cheering upper vocal band!)
+    for (const [freq, q, scale, dur] of [
+      [540, 0.75, 0.7, 1.15],
+      [1180, 0.9, 1.0, 1.05],
+    ]) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(freq, t);
+      bp.Q.setValueAtTime(q, t);
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(vol * scale, t + 0.14);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      src.connect(bp);
+      bp.connect(gain);
+      gain.connect(this.ctx.destination);
+      src.start(t);
+      src.stop(t + dur + 0.05);
+    }
   }
 
   playGlassShatter(): void {

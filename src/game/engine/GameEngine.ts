@@ -21,6 +21,7 @@ import {
 import { drawCourtBackground, drawHoopBack, drawHoopFront } from '../render/CourtRenderer';
 import { EffectsRenderer } from '../render/EffectsRenderer';
 import { drawPlayer, getPlayerHandScreenPos, shouldLockBallToHand } from '../render/PlayerRenderer';
+import { Scene3DRenderer } from '../render3d/Scene3DRenderer';
 import {
   BallState,
   CalloutEvent,
@@ -102,7 +103,8 @@ export class GameEngine {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
   private ht: HalftonePatterns;
-  private assets = new AssetStore();
+  private assets = new AssetStore(false);
+  private scene3D: Scene3DRenderer | null = null;
   private proj = new CourtProjection();
   private effects = new EffectsRenderer();
   private input: InputManager;
@@ -163,6 +165,7 @@ export class GameEngine {
   private shakeMag = 0;
   private crowdHype = 0;
   private simTime = 0;
+  private lastRenderDt = 0.016;
   private rafId = 0;
   private lastNow = 0;
   private lastHudPush = 0;
@@ -181,6 +184,8 @@ export class GameEngine {
     this.canvas.height = Math.round(h * dpr);
     this.canvas.style.width = `${w}px`;
     this.canvas.style.height = `${h}px`;
+
+    this.scene3D?.resize(w, h);
 
     // Cover-fit virtual 1280x720 keeping vertical court action well framed
     this.viewScale = Math.min(w / VW, h / VH);
@@ -204,6 +209,11 @@ export class GameEngine {
     this.input = new InputManager(canvas);
     this.onSnapshot = onSnapshot;
 
+    const canvas3d = document.getElementById('game-canvas-3d') as HTMLCanvasElement | null;
+    if (canvas3d) {
+      this.scene3D = new Scene3DRenderer(canvas3d);
+    }
+
     this.initPlayers();
     this.setupInbound(0, true);
     this.phase = 'TITLE';
@@ -223,6 +233,7 @@ export class GameEngine {
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('pointerdown', this.onFirstGesture);
     window.removeEventListener('keydown', this.onFirstGesture);
+    this.scene3D?.dispose();
     this.input.dispose();
     this.sound.dispose();
   }
@@ -541,11 +552,15 @@ export class GameEngine {
         this.hitStopTimer = Math.max(0, this.hitStopTimer - rawDt);
         this.updateHoops(rawDt * 0.3);
         this.updateCamera(rawDt);
+        this.lastRenderDt = rawDt * 0.12;
       } else {
         const dt = rawDt * this.timeScale;
         this.simTime += dt;
+        this.lastRenderDt = dt;
         this.update(dt, rawDt, frame);
       }
+    } else {
+      this.lastRenderDt = 0.001;
     }
 
     this.render();
@@ -1119,9 +1134,11 @@ export class GameEngine {
 
       if (isShatter) {
         this.effects.emitGlassShatter(p.dunkTargetHoopX, RIM_Y + 0.35, 0);
+        this.scene3D?.triggerGlassShatterBurst(p.dunkTargetHoopX);
         this.sound.playGlassShatter();
       } else {
         this.effects.emitDunkBurst(p.dunkTargetHoopX, RIM_Y, 0, isGB || p.isOnFire);
+        this.scene3D?.triggerSlamBurst(p.dunkTargetHoopX, isGB || p.isOnFire);
         this.sound.playDunkBoom(isGB || p.isOnFire);
       }
 
@@ -1560,7 +1577,7 @@ export class GameEngine {
       },
       onShotResult: (scored: boolean, value: number, isGB: boolean, team: 0 | 1, rimX: number) => {
         if (scored) {
-          this.sound.playSwish();
+          this.sound.playSwish(COURTS[this.courtId].netType === 'chain');
           this.crowdHype = Math.max(this.crowdHype, value >= 2 ? 0.9 : 0.65);
           this.handleBucketScored(team, value, isGB, rimX, undefined, this.ball.lastTouchIndex);
         } else {
@@ -1662,9 +1679,21 @@ export class GameEngine {
     if (shooter && shooter.action === 'gather') {
       this.shotMeter.visible = true;
       this.shotMeter.value = shooter.shotCharge;
-      const pt = this.proj.project(shooter.x + shooter.facing * 0.9, shooter.y + 1.85, shooter.z);
-      const px = this.viewOffX + pt.x * this.viewScale;
-      const py = this.viewOffY + pt.y * this.viewScale;
+      let px: number;
+      let py: number;
+      if (this.scene3D?.isReady()) {
+        const s3 = this.scene3D.projectWorldToScreen(
+          shooter.x + shooter.facing * 0.72,
+          shooter.y + 1.65,
+          shooter.z,
+        );
+        px = s3.x;
+        py = s3.y;
+      } else {
+        const pt = this.proj.project(shooter.x + shooter.facing * 0.9, shooter.y + 1.85, shooter.z);
+        px = this.viewOffX + pt.x * this.viewScale;
+        py = this.viewOffY + pt.y * this.viewScale;
+      }
       this.shotMeter.screenX = Math.max(12, Math.min(88, (px / Math.max(1, window.innerWidth)) * 100));
       this.shotMeter.screenY = Math.max(16, Math.min(78, (py / Math.max(1, window.innerHeight)) * 100));
     } else {
@@ -1714,6 +1743,72 @@ export class GameEngine {
     const ctx = this.ctx;
     const theme = COURTS[this.courtId];
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    if (this.scene3D?.isReady()) {
+      this.scene3D.renderFrame({
+        courtId: this.courtId,
+        phase: this.phase,
+        players: this.players,
+        ball: this.ball,
+        leftHoop: this.leftHoop,
+        rightHoop: this.rightHoop,
+        possession: this.possession,
+        gbActiveTeam: this.gbActiveTeam,
+        bigHeadMode: this.bigHeadMode,
+        crowdHype: this.crowdHype,
+        shakeMag: this.shakeMag,
+        simTime: this.simTime,
+        dt: this.lastRenderDt,
+        isTightDefense: (p) => this.isTightDefense(p),
+      });
+
+      // Transparent 2D broadcast overlay (speed lines, user badge, rooftop rain, comic callouts, flash!)
+      ctx.save();
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+
+      // Draw crisp user-controlled player badge floating cleanly above their 3D head
+      if (this.phase !== 'TITLE') {
+        const ctrl = this.players[this.userControlIndex];
+        if (ctrl && ctrl.active) {
+          const headH = (ctrl.action === 'dunk' ? Math.min(1.52, ctrl.y * 0.56) : ctrl.y * 0.76) +
+            (this.bigHeadMode ? 2.55 : 2.3);
+          const pos = this.scene3D.projectWorldToScreen(ctrl.x, headH, ctrl.z);
+          if (pos.visible) {
+            const label = `${ctrl.profile.name} #${ctrl.profile.number}`;
+            ctx.font = '800 13px "Space Grotesk", system-ui, sans-serif';
+            const tw = ctx.measureText(label).width + 16;
+            const bx = Math.max(8, Math.min(window.innerWidth - tw - 8, pos.x - tw * 0.5));
+            const by = Math.max(58, Math.min(window.innerHeight - 64, pos.y - 22));
+            ctx.fillStyle = ctrl.isOnFire ? '#ff5a12' : '#f5b52e';
+            ctx.strokeStyle = '#0d0e14';
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.roundRect(bx, by, tw, 22, 5);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = '#0d0e14';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(label, bx + tw * 0.5, by + 11.5);
+          }
+        }
+      }
+
+      ctx.translate(this.viewOffX, this.viewOffY);
+      ctx.scale(this.viewScale, this.viewScale);
+      if (this.ball.mode === 'DUNK' || this.phase === 'GAMEBREAKER_L2') {
+        const dir = this.ball.lastTouchTeam === 0 ? 1 : -1;
+        this.effects.drawSpeedLines(ctx, this.phase === 'GAMEBREAKER_L2' ? 0.85 : 0.45, dir);
+      }
+      if (theme.hasRain) this.effects.drawRain(ctx, this.simTime);
+      if (this.phase !== 'TITLE') {
+        this.effects.drawCallout(ctx, this.proj, this.callout);
+      }
+      this.effects.drawFlash(ctx);
+      ctx.restore();
+      return;
+    }
 
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);

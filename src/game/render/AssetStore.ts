@@ -67,10 +67,10 @@ export class AssetStore {
   private jamHeadsImg: HTMLImageElement;
   private jamHeadsReady = false;
   private manifest: GridAtlasesManifest | null = null;
-  private liveRig: LiveAthleteRig;
+  private liveRig: LiveAthleteRig | null;
 
-  constructor() {
-    this.liveRig = new LiveAthleteRig();
+  constructor(enableLegacyLiveRig = false) {
+    this.liveRig = enableLegacyLiveRig ? new LiveAthleteRig() : null;
     for (const id of COURT_ORDER) {
       const img = new Image();
       img.decoding = 'async';
@@ -176,7 +176,7 @@ export class AssetStore {
     return { img: this.hoopImg, meta: this.manifest.hoop };
   }
 
-  getLiveRig(): LiveAthleteRig {
+  getLiveRig(): LiveAthleteRig | null {
     return this.liveRig;
   }
 }

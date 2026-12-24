@@ -226,7 +226,7 @@ export function getPlayerHandScreenPos(
   assets: AssetStore,
   onDefense: boolean,
 ): { x: number; y: number; scale: number } | null {
-  const live = assets.getLiveRig().renderPlayer(p, time, onDefense, false);
+  const live = assets.getLiveRig()?.renderPlayer(p, time, onDefense, false) ?? null;
   let frameW: number;
   let frameH: number;
   let footY: number;
@@ -297,7 +297,7 @@ export function drawPlayer(
   if (!p.active) return;
 
   // Prefer true 60 FPS real-time Three.js skeletal athlete; cleanly fall back to 2D HD atlas if unavailable
-  const live = assets.getLiveRig().renderPlayer(p, time, onDefense, true);
+  const live = assets.getLiveRig()?.renderPlayer(p, time, onDefense, true) ?? null;
   const useLive3D = live !== null;
 
   const { clip, frame } = pickClipAndFrame(p, time, onDefense, assets);
