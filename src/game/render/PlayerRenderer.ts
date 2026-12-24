@@ -147,8 +147,10 @@ function computePlayerTransform(
 ): PlayerDrawTransform {
   const ground = proj.project(p.x, 0, p.z);
   const footWorld = proj.project(p.x, p.y, p.z);
-  const heightScale = p.profile.height / 2.0;
-  const widthScale = 0.98 + (p.profile.build - 1.0) * 0.25;
+  // In live 3D mode, LiveAthleteRig applies each player's exact distinct height (sy 0.93..1.11) and build (sxz 0.94..1.17)
+  // so heads stay naturally proportional while 7'0" Stretch & 6'10" DJ Titan visibly tower over 6'2" guards!
+  const heightScale = useLive3D ? 1.0 : p.profile.height / 2.0;
+  const widthScale = useLive3D ? 1.0 : 0.98 + (p.profile.build - 1.0) * 0.25;
   const sc = footWorld.scale * heightScale;
 
   const speed = Math.hypot(p.vx, p.vz);
@@ -467,7 +469,7 @@ export function drawPlayer(
         jamHead.sw,
         jamHead.sh,
         -headSize * 0.48,
-        -headSize * 0.61,
+        -headSize * (useLive3D ? 0.57 : 0.61),
         headSize,
         headSize,
       );
@@ -528,7 +530,8 @@ export function drawPlayer(
 
   // 3. Floating name badge above user-controlled player (or ON FIRE badge!)
   if (p.isUserControlled || p.isOnFire) {
-    const tagY = tr.footWorldY - (bigHeadMode ? 226 : 198) * tr.sc;
+    const heightMult = p.profile.height / 2.0;
+    const tagY = tr.footWorldY - (bigHeadMode ? 226 : 198) * tr.sc * heightMult;
     ctx.save();
     ctx.font = '800 12px "Space Grotesk", system-ui, sans-serif';
     ctx.textAlign = 'center';
