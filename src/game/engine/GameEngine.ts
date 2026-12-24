@@ -837,7 +837,7 @@ export class GameEngine {
     const actualSpeed = Math.hypot(p.vx, p.vz);
     const moving = actualSpeed > 0.32;
     if (moving) {
-      p.stridePhase += dt * (2.2 + actualSpeed * 1.9);
+      p.stridePhase += dt * (actualSpeed * 2.25);
       if (Math.abs(p.vx) > 0.55) p.facing = p.vx > 0 ? 1 : -1;
       if (p.actionTimer <= 0 && p.y <= 0.02) p.action = 'run';
     } else if (p.actionTimer <= 0 && p.y <= 0.02) {
@@ -922,7 +922,7 @@ export class GameEngine {
 
     const actualSpeed = Math.hypot(p.vx, p.vz);
     if (actualSpeed > 0.32) {
-      p.stridePhase += dt * (2.2 + actualSpeed * 1.88);
+      p.stridePhase += dt * (actualSpeed * 2.22);
       if (this.possession !== p.team && this.isTightDefense(p)) {
         // Guarding closely: face the ball handler cleanly instead of spinning away!
         p.facing = this.ball.x >= p.x ? 1 : -1;

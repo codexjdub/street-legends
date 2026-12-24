@@ -143,6 +143,7 @@ function computePlayerTransform(
   frameW: number,
   frameH: number,
   footY: number,
+  useLive3D = false,
 ): PlayerDrawTransform {
   const ground = proj.project(p.x, 0, p.z);
   const footWorld = proj.project(p.x, p.y, p.z);
@@ -157,23 +158,24 @@ function computePlayerTransform(
   let tilt = 0;
   let midFlipAngle = 0;
   if (p.action === 'dunk' && !p.dunkScored) {
-    tilt = 0.065;
+    tilt = 0.055 * (useLive3D ? p.facing : 1);
     // NBA Jam insane 15-foot full front-flip / helicopter dunk!
     if (p.dunkStyle === 'frontFlip') {
       const t = actionProgress(p);
       const flipPhase = clamp((t - 0.14) / 0.56, 0, 1);
-      midFlipAngle = flipPhase * Math.PI * 2;
+      midFlipAngle = flipPhase * Math.PI * 2 * (useLive3D ? p.facing : 1);
     }
   } else if (p.action === 'shove') {
-    tilt = 0.16;
+    tilt = 0.12 * (useLive3D ? p.facing : 1);
   } else if (p.action === 'stumble') {
-    tilt = -0.14 + Math.sin(time * 24) * 0.04;
+    tilt = (-0.11 + Math.sin(time * 24) * 0.03) * (useLive3D ? p.facing : 1);
   } else if (p.action === 'run' && !isDefSlide) {
-    tilt = 0.025 * runAmt;
+    tilt = 0.02 * runAmt * (useLive3D ? p.facing : 1);
   }
 
-  let sx = p.facing * widthScale;
-  let sy = 1.0;
+  // Live 3D turns smoothly in 3D space (never mirrors jersey numbers backwards!); 2D fallback flips via p.facing
+  let sx = (useLive3D ? 1 : p.facing) * widthScale;
+  const sy = 1.0;
   if ((p.dunkStyle === 'spin360' || p.dunkStyle === 'backboardShatter') && p.action === 'dunk' && !p.dunkScored) {
     const t = actionProgress(p);
     const spinX = Math.cos(t * Math.PI * (p.dunkStyle === 'backboardShatter' ? 4 : 2));
@@ -184,7 +186,7 @@ function computePlayerTransform(
     sx *= Math.abs(spinX) < 0.26 ? (spinX >= 0 ? 0.26 : -0.26) : spinX;
   }
 
-  // Resolution-independent physical court size (168 * 1.18 = 198.24) so 2x HD 336x392 atlases render crisp with 4x pixels!
+  // Resolution-independent physical court size (168 * 1.18 = 198.24) so 2x HD 336x392 renders crisp!
   const atlasScale = (198.24 / Math.max(1, frameW)) * sc;
   const drawW = frameW * atlasScale;
   const drawH = frameH * atlasScale;
@@ -213,7 +215,7 @@ function computePlayerTransform(
 
 /**
  * Returns the exact virtual canvas screen coordinates (x, y) of the player's
- * 3D right hand for the currently active cel-shaded mocap frame.
+ * live 3D right hand (or 2D atlas fallback) for pixel-locked basketball tracking.
  */
 export function getPlayerHandScreenPos(
   proj: CourtProjection,
@@ -222,15 +224,33 @@ export function getPlayerHandScreenPos(
   assets: AssetStore,
   onDefense: boolean,
 ): { x: number; y: number; scale: number } | null {
-  const { clip, frame } = pickClipAndFrame(p, time, onDefense, assets);
-  const rect = assets.getClipFrame(p.profile.id, clip, frame);
-  if (!rect) return null;
+  const live = assets.getLiveRig().renderPlayer(p, time, onDefense, false);
+  let frameW: number;
+  let frameH: number;
+  let footY: number;
+  let hand: [number, number];
+  let useLive3D = false;
 
-  const tr = computePlayerTransform(proj, p, time, onDefense, rect.sw, rect.sh, rect.footY);
-  let localX = tr.ox + rect.hand[0] * tr.drawW;
-  let localY = tr.oy + rect.hand[1] * tr.drawH;
+  if (live) {
+    frameW = live.w;
+    frameH = live.h;
+    footY = live.footY;
+    hand = live.hand;
+    useLive3D = true;
+  } else {
+    const { clip, frame } = pickClipAndFrame(p, time, onDefense, assets);
+    const rect = assets.getClipFrame(p.profile.id, clip, frame);
+    if (!rect) return null;
+    frameW = rect.sw;
+    frameH = rect.sh;
+    footY = rect.footY;
+    hand = rect.hand;
+  }
 
-  // Apply midair front-flip rotation around torso center if doing a helicopter dunk!
+  const tr = computePlayerTransform(proj, p, time, onDefense, frameW, frameH, footY, useLive3D);
+  let localX = tr.ox + hand[0] * tr.drawW;
+  let localY = tr.oy + hand[1] * tr.drawH;
+
   if (tr.midFlipAngle !== 0) {
     const cy = -tr.drawH * 0.48;
     const dx = localX;
@@ -274,17 +294,23 @@ export function drawPlayer(
 ): void {
   if (!p.active) return;
 
+  // Prefer true 60 FPS real-time Three.js skeletal athlete; cleanly fall back to 2D HD atlas if unavailable
+  const live = assets.getLiveRig().renderPlayer(p, time, onDefense, true);
+  const useLive3D = live !== null;
+
   const { clip, frame } = pickClipAndFrame(p, time, onDefense, assets);
-  const atlas = assets.getSprite(p.profile.id);
-  const rect = assets.getClipFrame(p.profile.id, clip, frame);
+  const atlas = useLive3D ? null : assets.getSprite(p.profile.id);
+  const rect = useLive3D ? null : assets.getClipFrame(p.profile.id, clip, frame);
+
   const tr = computePlayerTransform(
     proj,
     p,
     time,
     onDefense,
-    rect?.sw ?? 168,
-    rect?.sh ?? 196,
-    rect?.footY ?? 0.885,
+    live?.w ?? rect?.sw ?? 336,
+    live?.h ?? rect?.sh ?? 392,
+    live?.footY ?? rect?.footY ?? 0.885,
+    useLive3D,
   );
   const ink = theme.inkColor;
 
@@ -378,7 +404,6 @@ export function drawPlayer(
   }
   ctx.restore();
 
-  // Helper to apply athlete transform (including midair NBA Jam front-flip!)
   const applyAthleteTransform = (ax: number, ay: number, scaleYMult = 1) => {
     ctx.translate(ax, ay);
     ctx.scale(tr.sx, tr.sy * scaleYMult);
@@ -406,16 +431,34 @@ export function drawPlayer(
   const jamHead = assets.getJamHead(p.profile.id, expression);
 
   const drawBodyAndJamHead = () => {
-    if (!atlas || !rect) return;
-    ctx.drawImage(atlas, rect.sx, rect.sy, rect.sw, rect.sh, tr.ox, tr.oy, tr.drawW, tr.drawH);
+    let headNorm: [number, number];
+    let headTilt: number;
+    let headFlipX = 1;
+
+    if (live) {
+      ctx.drawImage(live.canvas, 0, 0, live.w, live.h, tr.ox, tr.oy, tr.drawW, tr.drawH);
+      headNorm = live.head;
+      headTilt = live.headTilt;
+      headFlipX = live.headFacing;
+    } else if (atlas && rect) {
+      ctx.drawImage(atlas, rect.sx, rect.sy, rect.sw, rect.sh, tr.ox, tr.oy, tr.drawW, tr.drawH);
+      headNorm = rect.head;
+      headTilt = rect.headTilt;
+    } else {
+      return;
+    }
+
     if (jamHead) {
-      const hx = tr.ox + rect.head[0] * tr.drawW;
-      const hy = tr.oy + rect.head[1] * tr.drawH;
+      const hx = tr.ox + headNorm[0] * tr.drawW;
+      const hy = tr.oy + headNorm[1] * tr.drawH;
       const headSize = (bigHeadMode ? 84 : 42) * tr.sc;
       ctx.save();
       ctx.translate(hx, hy);
-      if (rect.headTilt !== 0) {
-        ctx.rotate(rect.headTilt);
+      if (headTilt !== 0) {
+        ctx.rotate(headTilt);
+      }
+      if (headFlipX < 0) {
+        ctx.scale(-1, 1);
       }
       ctx.drawImage(
         jamHead.img,
@@ -432,8 +475,8 @@ export function drawPlayer(
     }
   };
 
-  // 2. Render glossy hardwood floor reflection on Jam Arena + muscular 128-frame 3D->2D PBR athlete + illustrated head!
-  if (atlas && rect) {
+  // 2. Render glossy Jam Arena hardwood floor reflection + live 60 FPS graphic-novel athlete + illustrated head!
+  if (live || (atlas && rect)) {
     if (theme.id === 'arena') {
       const reflAlpha = Math.max(0.05, 0.22 - p.y * 0.055);
       ctx.save();
@@ -443,8 +486,9 @@ export function drawPlayer(
       ctx.restore();
     }
 
-    const showDunkGhost = p.action === 'dunk' && !p.dunkScored && frame >= 2 && frame <= 14;
-    const showTrickGhost = (p.action === 'trick' && frame >= 3 && frame <= 10) || p.isOnFire;
+    const dunkProg = actionProgress(p);
+    const showDunkGhost = p.action === 'dunk' && !p.dunkScored && dunkProg > 0.14 && dunkProg < 0.88;
+    const showTrickGhost = (p.action === 'trick' && actionProgress(p) > 0.2 && actionProgress(p) < 0.85) || p.isOnFire;
     if (showDunkGhost || showTrickGhost) {
       const ghostCount = showDunkGhost ? (p.isOnFire || p.dunkStyle === 'frontFlip' ? 3 : 2) : 1;
       for (let g = ghostCount; g >= 1; g--) {

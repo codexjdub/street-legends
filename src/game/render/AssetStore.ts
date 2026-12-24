@@ -1,5 +1,6 @@
 import { COURT_ORDER, ROSTER } from '../roster';
 import { CourtId } from '../types';
+import { LiveAthleteRig } from './LiveAthleteRig';
 
 export type ClipName = 'run' | 'walk' | 'drib' | 'xov' | 'def' | 'blk' | 'js' | 'dk' | 'idle' | 'stb';
 
@@ -66,8 +67,10 @@ export class AssetStore {
   private jamHeadsImg: HTMLImageElement;
   private jamHeadsReady = false;
   private manifest: GridAtlasesManifest | null = null;
+  private liveRig: LiveAthleteRig;
 
   constructor() {
+    this.liveRig = new LiveAthleteRig();
     for (const id of COURT_ORDER) {
       const img = new Image();
       img.decoding = 'async';
@@ -171,5 +174,9 @@ export class AssetStore {
   getHoop(): { img: HTMLImageElement; meta: HoopAssetMeta } | null {
     if (!this.hoopReady || !this.manifest?.hoop) return null;
     return { img: this.hoopImg, meta: this.manifest.hoop };
+  }
+
+  getLiveRig(): LiveAthleteRig {
+    return this.liveRig;
   }
 }
