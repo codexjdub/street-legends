@@ -11,6 +11,7 @@ import {
 } from '../types';
 import { Arena3D, Ball3DInstance, create3DBasketball } from './Arena3D';
 import { ATHLETE_3D_ARCHETYPES, Athlete3DInstance, create3DAthlete } from './Athlete3D';
+import { type CmuMocapBank, loadCmuMocapBank } from './CmuMocapBank';
 import { stepAthlete3D } from './Motion3D';
 
 export interface Scene3DFrameInput {
@@ -39,6 +40,7 @@ export class Scene3DRenderer {
   private arena: Arena3D | null = null;
   private ball3D: Ball3DInstance | null = null;
   private athletes = new Map<string, Athlete3DInstance>();
+  private cmuBank: CmuMocapBank | null = null;
   private ready = false;
   private currentCourt: CourtId = 'arena';
 
@@ -110,10 +112,12 @@ export class Scene3DRenderer {
         img.src = './assets/sprites/jam_heads.webp';
       });
 
-      const [athleteGltf, mixamoGltf] = await Promise.all([
+      const [athleteGltf, mixamoGltf, cmuBank] = await Promise.all([
         loader.loadAsync('./assets/models/athlete.glb'),
         loader.loadAsync('./assets/models/Xbot.glb'),
+        loadCmuMocapBank('./assets/mocap/cmu_basketball.json'),
       ]);
+      this.cmuBank = cmuBank;
 
       athleteGltf.scene.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(athleteGltf.scene);
@@ -176,7 +180,7 @@ export class Scene3DRenderer {
 
     const dt = Math.min(0.05, Math.max(0.001, input.dt));
 
-    // 1. Update all 6 layered 3D athletes with 2-bone IK + Mixamo locomotion
+    // 1. Update all 6 sculpted 3D athletes with real CMU optical mocap + Mixamo off-ball locomotion
     let handSyncedBallPos: THREE.Vector3 | null = null;
     let activeDunker: PlayerState | null = null;
 
@@ -195,7 +199,7 @@ export class Scene3DRenderer {
         activeDunker = p;
       }
 
-      const out = stepAthlete3D(ath, p, dt, input.simTime, input.isTightDefense(p));
+      const out = stepAthlete3D(ath, p, dt, input.simTime, input.isTightDefense(p), this.cmuBank);
       ath.setExpression(out.roar, input.bigHeadMode, out.facingRight);
       ath.syncHeadAndRings(
         p.x,
@@ -205,6 +209,7 @@ export class Scene3DRenderer {
         p.isOnFire,
         input.gbActiveTeam === p.team,
         input.simTime,
+        this.camera,
       );
 
       if (

@@ -1,0 +1,5 @@
+Optical Basketball Motion Capture Data Attribution
+===================================================
+The baked motion clips in `cmu_basketball.json` (`102_05`, `102_11`, `102_18`, `102_26`, `102_30`, `124_05`, `124_06`, `124_11`) were derived from the Carnegie Mellon University Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), funded in part by NSF EIA-0196217, via the BVH conversion at https://github.com/una-dinosauria/cmu-mocap.
+
+Per the CMU Graphics Lab Motion Capture Database terms of use, the data is free for all uses including creative and commercial projects, with attribution to Carnegie Mellon University.
