@@ -1,6 +1,6 @@
 import './styles/main.css';
-import { GameEngine } from './game/engine/GameEngine';
-import { StreetHUD } from './game/ui/HUD';
+import { EngineV4 } from './game/v4/EngineV4';
+import { HudV4 } from './game/v4/HudV4';
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
 const hudRoot = document.getElementById('hud-root') as HTMLElement | null;
@@ -9,23 +9,20 @@ if (!canvas || !hudRoot) {
   throw new Error('Street Legends mount elements missing');
 }
 
-let engine!: GameEngine;
+let engine!: EngineV4;
 
-const hud = new StreetHUD(hudRoot, {
-  onSelectCourt: (id) => engine.setCourt(id),
+const hud = new HudV4(hudRoot, {
+  onSelectVenue: (v) => engine.setVenue(v),
+  onSelectSquad: (s) => engine.setSquad(s),
   onSelectDifficulty: (d) => engine.setDifficulty(d),
-  onSelectMode: (m) => engine.setGameMode(m),
-  onSelectSquadSize: (s) => engine.setSquadSize(s),
-  onToggleBigHead: () => engine.toggleBigHeadMode(),
-  onSelectControlPreset: (p) => engine.setControlPreset(p),
-  onCycleControlPreset: () => engine.cycleControlPreset(),
+  onSelectTarget: (t) => engine.setTargetScore(t),
+  onToggleBigHead: () => engine.toggleBigHead(),
   onStartMatch: () => engine.startMatch(),
   onTogglePause: () => engine.togglePause(),
   onToggleMute: () => engine.toggleMute(),
-  onToggleControls: () => engine.toggleControls(),
   onReturnTitle: () => engine.returnToTitle(),
 });
 
-engine = new GameEngine(canvas, (snap) => hud.render(snap));
+engine = new EngineV4(canvas, (snap) => hud.render(snap));
 
 window.addEventListener('beforeunload', () => engine.dispose());

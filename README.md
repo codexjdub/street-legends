@@ -1,53 +1,39 @@
-# STREET LEGENDS v3.0
+# STREET LEGENDS v4.0
 
-Full-3D **1-on-1, 2-on-2, and 3-on-3 arcade streetball** inspired by *NBA Street Vol. 2* and *NBA Jam* — built with Three.js PBR WebGL, **6 custom artist-modeled full-3D streetball Legends** (Microsoft Rocketbox), **72 real CMU optical motion-capture clips** driven by **Trajectory Motion Matching + Inertialized Blending + IK Foot-Locking**, **12 animated 3D courtside spectators**, HDR selective Bloom, breakaway glass/chain hoops, Level 1 & Level 2 Gamebreakers, and a synthesized boom-bap Web Audio soundtrack.
+Full-3D **behind-the-back arcade streetball** (`1v1`, `2v2`, and `3v3` half-court cages) inspired by *NBA Street Vol. 2* — featuring **3 procedural 3D enclosed streetball cages** (Rucker Park Harlem Golden Hour, Venice Beach Pacific Sunset, Midnight Rooftop Rainstorm), **6 distinct authentic Microsoft-Rocketbox streetballers**, **72 real CMU optical mocap clips** driven by **35-feature Trajectory Motion Matching + Inertialized Blending + IK Foot-Locking**, **slow-motion dunk cam + two-hand rim hangs**, **spring-physics 3D chain net**, **3D dotted pass-arc preview**, and a **hand-painted spray-paint graffiti HUD**.
 
 **Live play (GitHub Pages):** https://codexjdub.github.io/street-legends/
 
-## Highlights (v3.0)
+## Highlights (v4.0)
 
-- **6 Custom Full-3D Streetball Legends:** Unique silhouettes, street jerseys & hoodies, custom jersey numbers, sleeves, sneakers, and real 3D heads with full 360° articulation (`#7 STRETCH`, `#1 SILK`, `#34 BRICKHOUSE` vs `#3 BONAFIDE`, `#11 TREY SMOOTH`, `#34 DJ TITAN`).
-- **72-Clip Optical Motion Matching Engine:** Continuous 35-feature trajectory & pose matching across normal and mirrored CMU mocap clips (228+ seconds of real human basketball & athletic motion packed into an 871 KB binary stream), critically-damped inertialized transitions, world-space IK foot-locking, palm/finger ball grip, and 8 signature aerial dunks (press `Trick` mid-dunk for a mid-air 360° or Between-the-Legs bonus!).
-- **4 Distinct 3D Venues with Environmental Storytelling:**
-  - **Rucker Park (Harlem, NY)** — Golden-hour asphalt, 3D chain-link cage, brick `STREET LEGENDS` graffiti mural, beat-pulsing boombox, and cheering 3D spectators.
-  - **Venice Beach (Los Angeles, CA)** — Coastal slate-blue & terracotta concrete, swaying 3D palm trees, timber boardwalk rail, and Pacific sunset.
-  - **Skyline Rooftop (Downtown)** — Midnight rainstorm, 3D falling rain streaks, glossy specular wet puddles, urban steel guard rail + glowing low neon curb.
-  - **Jam Arena (Pro Hardwood)** — Varnished maple floor with PMREM HDR specular reflections, courtside LED ribbon board, soft volumetric spotlights, and VIP 3D crowd.
-- **3 Arcade Modes + Big Head Mode:** Instant switching between **1V1 Blacktop**, **2V2 Jam**, and **3V3 Street** (`First to 11` or `First to 21`), plus optional **Big Head Mode**.
+- **True Behind-the-Back 3D Half-Court Cages (Zero Flat Wallpapers):**
+  - **Rucker Park (Harlem, NY)** — 3-sided 3D chain-link cage, weathered terracotta/ochre scuffed asphalt with real cracks, bump-mapped wildstyle brick `STREET LEGENDS` mural, 3D Harlem brownstones with windows/AC units/iron fire escapes & rooftop water tower, 3D branching leafy trees, retro boombox on milk crate, fan-shaped outdoor NYC backboard + real spring-physics 3D chain net.
+  - **Venice Beach (Los Angeles, CA)** — Coastal slate-teal & coral painted concrete, painted sea-wall mural, 6 swaying 3D Pacific palm trees, lifeguard tower, and golden sunset ocean horizon.
+  - **Midnight Rooftop (Downtown)** — Rain-slicked dark asphalt with glossy specular puddles, 480 falling 3D rain streaks, low glowing cyan neon curb, and 3D illuminated skyscraper skyline.
+- **Grounded Golden-Hour Shadows & Contact AO:** Tight texel-snapped `2048×2048` directional shadows paired with per-foot and per-body real-time ground contact AO blobs so every sneaker is physically planted on the concrete.
+- **6 Distinct Authentic Streetballers + 10 Animated 3D Spectators:** Untouched artist-shaded Microsoft-Rocketbox outfits, faces, hair, and normal maps — zero cloned jerseys or synthetic fills.
+- **72-Clip Optical Motion Matching + Slow-Mo Dunk Cam & Rim Hangs:** Smooth 360° human movement, ankle-breakers, clear-past-the-arc streetball rules, 3D dotted pass-arc preview, alley-oop lobs, `0.48×` slow-motion low-angle dunk cam, mid-air dunk tricks, and dynamic two-hand rim hangs.
 
-## Controls (Preset Switcher Built In)
+## Controls (`WASD` and `Arrow Keys` Both Active!)
 
-Default preset is **Classic Arcade (`ARROWS + ZXC`)**, with instant switching to **WASD + Mouse** or **WASD + QEF** on the Title screen, Pause menu, or the `CTRL` button in-game (saved in `localStorage`).
-
-### Classic Arcade (Default)
-| Action | Key |
+| Action | Keys |
 | --- | --- |
-| Move | `Arrow Keys` |
-| Turbo | `Shift` or `A` |
-| Pass (`Turbo + Pass` = Alley-Oop!) / Switch Defender | `Z` |
-| Shoot-Dunk (Hold & Release; tap = Pump Fake) / Block-Rebound | `X` |
-| Trick (Offense & Mid-Air Dunk Trick!) / Steal-Shove (Defense) | `C` |
-| Gamebreaker (Lv.1 at 100%, Lv.2 at 200%) | `S` (or `Z + X`) |
-
-### Alternate Presets
-- **WASD + Mouse:** `WASD` Move · `Shift` Turbo · `Left Click` / `Space` Shoot/Dunk/Block · `Right Click` Pass/Oop/Switch · `Q`/`E` Trick/Steal · `F` Gamebreaker.
-- **Compact WASD:** `WASD` Move · `Shift` Turbo · `Space` Shoot/Dunk/Block · `E` Pass/Oop/Switch · `Q` Trick/Steal · `F` Gamebreaker.
-- **Global:** `M` Mute · `H` Toggle Keys Bar · `Esc` / `P` Pause · Full Gamepad support.
+| Move (camera-relative: Up/W drives straight to hoop!) | `WASD` or `Arrow Keys` |
+| Turbo Sprint | `Shift` |
+| Pass (Hold = Alley-Oop Lob!) / Switch Defender | `C` or `E` |
+| Shoot / Soaring Dunk / Pump Fake (Tap) / Block | `X` or `Space` |
+| Street Trick / Mid-Air Dunk Trick / Steal (Turbo = Shove) | `Z` or `Q` |
+| Gamebreaker (at 100% meter) | `F`, `G`, or `Enter` |
+| Pause / Mute | `Esc` or `P` / `M` |
 
 ## Development & Checks
 
 ```bash
 npm install
 npm run dev    # Local Vite server
-npm test       # Unit tests for rules, scoring, and v3.0 3D avatar/motion assets
+npm test       # Unit tests for rules, scoring, and v4.0 3D avatar/motion assets
 npm run build  # TypeScript check + production Vite bundle
 ```
-
-## Automated Workflows
-
-- **CI (`.github/workflows/ci.yml`)** — runs `npm ci`, `npm test`, and `npm run build` on every push and pull request.
-- **Deploy (`.github/workflows/deploy.yml`)** — deploys `dist/` to GitHub Pages on pushes to `main`.
-- **Release (`.github/workflows/release.yml`)** — zips `dist/` and creates a GitHub Release when pushing version tags (`v*`).
 
 ## Credits & Licenses
 
