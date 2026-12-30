@@ -111,10 +111,10 @@ export class GameEngine {
   private sound = new SoundEngine();
 
   private phase: GamePhase = 'TITLE';
-  private courtId: CourtId = 'arena';
+  private courtId: CourtId = 'rucker';
   private difficulty: Difficulty = 'street';
   private gameMode: GameMode = 'street21';
-  private squadSize: SquadSize = 2;
+  private squadSize: SquadSize = 3;
   private bigHeadMode = false;
   private showControls = true;
 
@@ -332,7 +332,7 @@ export class GameEngine {
     this.phase = 'PLAYING';
     this.setupInbound(0, true);
     this.triggerCallout(
-      this.squadSize === 2 ? 'JAM TIP OFF!' : 'TIP OFF!',
+      this.squadSize === 1 ? '1-ON-1 BLACKTOP!' : this.squadSize === 2 ? 'JAM TIP OFF!' : 'TIP OFF!',
       `${this.squadSize}V${this.squadSize} · FIRST TO ${this.getTargetScore()}`,
       'gold',
       1.4,
@@ -350,17 +350,26 @@ export class GameEngine {
   }
 
   private applySquadActiveFlags(): void {
-    // In 2v2 JAM mode: Stretch(0) & Silk(1) vs Bonafide(3) & Trey Smooth(5)
-    for (const p of this.players) {
-      p.active = this.squadSize === 3 || (p.index !== 2 && p.index !== 4);
-    }
-    if (this.squadSize === 2) {
+    // 1v1 Blacktop: Silk(1) vs Bonafide(3)
+    // 2v2 JAM: Stretch(0) & Silk(1) vs Bonafide(3) & Trey Smooth(5)
+    // 3v3 Street: Full 6-player roster
+    if (this.squadSize === 1) {
+      for (const p of this.players) {
+        p.active = p.index === 1 || p.index === 3;
+      }
+      this.players[1].defendTargetIndex = 3;
+      this.players[3].defendTargetIndex = 1;
+    } else if (this.squadSize === 2) {
+      for (const p of this.players) {
+        p.active = p.index !== 2 && p.index !== 4;
+      }
       this.players[0].defendTargetIndex = 5;
       this.players[1].defendTargetIndex = 3;
       this.players[3].defendTargetIndex = 1;
       this.players[5].defendTargetIndex = 0;
     } else {
       for (const p of this.players) {
+        p.active = true;
         p.defendTargetIndex = p.team === 0 ? p.index + 3 : p.index - 3;
       }
     }
@@ -701,6 +710,31 @@ export class GameEngine {
       }
 
       if (p.action === 'dunk') {
+        if (
+          !isAttract &&
+          p.isUserControlled &&
+          !p.dunkScored &&
+          input.trickPressed &&
+          p.dunkStyle !== 'betweenLegs' &&
+          p.dunkStyle !== 'spin360' &&
+          p.dunkStyle !== 'gamebreaker'
+        ) {
+          p.dunkStyle = p.isSprinting ? 'betweenLegs' : 'spin360';
+          this.pendingTrickPoints += 1400;
+          this.stats.totalTrickPoints += 1400;
+          this.trickMultiplier = Math.min(5, this.trickMultiplier + 1);
+          this.trickComboLabel = p.dunkStyle === 'betweenLegs' ? 'BETWEEN THE LEGS' : 'MID-AIR 360°';
+          this.trickBankTimer = 6.0;
+          this.stats.maxTrickChain = Math.max(this.stats.maxTrickChain, this.trickMultiplier);
+          this.triggerCallout(
+            p.dunkStyle === 'betweenLegs' ? 'BETWEEN THE LEGS!' : '360° AIR TRICK!',
+            '+1,400 STYLE',
+            'gold',
+            0.95,
+            { x: p.x, y: p.y + 1.8, z: p.z },
+          );
+          this.sound.playSqueak();
+        }
         this.updateDunkFlight(p, dt);
         continue;
       }

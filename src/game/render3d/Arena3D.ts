@@ -73,47 +73,47 @@ const VENUE_CONFIGS: Record<CourtId, VenueVisualConfig> = {
   rucker: {
     bgHex: 0x261816,
     fogHex: 0x2b1a16,
-    fogDensity: 0.012,
+    fogDensity: 0.011,
     backdropPath: './assets/courts/rucker.jpg',
     backdropCropBottom: 0.44,
     backdropCropHeight: 0.56,
-    backdropColor: 0xd8c4b2,
-    backdropEmissive: 0x2a1c14,
+    backdropColor: 0xd0baa6,
+    backdropEmissive: 0x241710,
     hemiSky: 0xffd7a8,
-    hemiGround: 0x42352d,
-    hemiIntensity: 1.05,
-    keyColor: 0xffcf8e,
-    keyIntensity: 2.45,
+    hemiGround: 0x3b2f28,
+    hemiIntensity: 0.9,
+    keyColor: 0xffce8a,
+    keyIntensity: 2.05,
     rimColor: 0xff9a44,
-    rimIntensity: 1.55,
+    rimIntensity: 1.3,
     fillColor: 0x8ea8d8,
-    fillIntensity: 0.72,
-    courtRoughness: 0.78,
-    courtClearcoat: 0.08,
+    fillIntensity: 0.65,
+    courtRoughness: 0.82,
+    courtClearcoat: 0.05,
     showLedFascia: false,
     showSpotBeams: false,
     isChainNet: true,
   },
   venice: {
-    bgHex: 0x1a2840,
-    fogHex: 0x243652,
-    fogDensity: 0.01,
+    bgHex: 0x1a2c44,
+    fogHex: 0x223854,
+    fogDensity: 0.007,
     backdropPath: './assets/courts/venice.jpg',
     backdropCropBottom: 0.44,
     backdropCropHeight: 0.56,
-    backdropColor: 0xdde8f4,
-    backdropEmissive: 0x1c2838,
-    hemiSky: 0xffe4bd,
-    hemiGround: 0x454f58,
-    hemiIntensity: 1.15,
-    keyColor: 0xfff0cc,
-    keyIntensity: 2.5,
-    rimColor: 0xffae66,
-    rimIntensity: 1.35,
-    fillColor: 0x67d4f2,
-    fillIntensity: 0.92,
-    courtRoughness: 0.74,
-    courtClearcoat: 0.12,
+    backdropColor: 0xc8d8e8,
+    backdropEmissive: 0x182432,
+    hemiSky: 0xffdfb8,
+    hemiGround: 0x3d4854,
+    hemiIntensity: 0.78,
+    keyColor: 0xffe4b5,
+    keyIntensity: 1.75,
+    rimColor: 0xffa055,
+    rimIntensity: 1.1,
+    fillColor: 0x5cc4e4,
+    fillIntensity: 0.55,
+    courtRoughness: 0.84,
+    courtClearcoat: 0.06,
     showLedFascia: false,
     showSpotBeams: false,
     isChainNet: true,
@@ -218,12 +218,12 @@ function createCourtSurfaceTextures(courtId: CourtId): {
       g.stroke();
     }
   } else if (courtId === 'venice') {
-    // Sun-washed Venice Beach coastal concrete
-    g.fillStyle = '#9aa0a6';
+    // Iconic Venice Beach coastal slate-blue acrylic painted outdoor concrete!
+    g.fillStyle = '#476e82';
     g.fillRect(0, 0, W, H);
     for (let i = 0; i < 5500; i++) {
-      const v = 132 + ((rand() * 48) | 0);
-      g.fillStyle = `rgba(${v},${v + 2},${v + 4},0.28)`;
+      const v = 56 + ((rand() * 38) | 0);
+      g.fillStyle = `rgba(${v},${v + 26},${v + 42},0.32)`;
       g.fillRect(rand() * W, rand() * H, 3 + rand() * 5, 3 + rand() * 5);
     }
   } else {
@@ -883,14 +883,26 @@ export class Arena3D {
       scene.add(bWall);
     }
 
-    // 5. Volumetric Stadium Spotlight Cones from rafters
+    // 5. Soft Volumetric Stadium Spotlight Cones from rafters (vertical gradient fade, no harsh edges)
+    const beamCanvas = document.createElement('canvas');
+    beamCanvas.width = 64;
+    beamCanvas.height = 128;
+    const bg = beamCanvas.getContext('2d')!;
+    const bgrad = bg.createLinearGradient(0, 0, 0, 128);
+    bgrad.addColorStop(0, 'rgba(255,244,215,0.85)');
+    bgrad.addColorStop(0.55, 'rgba(255,235,190,0.32)');
+    bgrad.addColorStop(1, 'rgba(255,235,190,0.0)');
+    bg.fillStyle = bgrad;
+    bg.fillRect(0, 0, 64, 128);
+    const beamTex = new THREE.CanvasTexture(beamCanvas);
     const beamMat = new THREE.MeshBasicMaterial({
       color: 0xffe4b2,
+      alphaMap: beamTex,
       transparent: true,
-      opacity: 0.048,
+      opacity: 0.032,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
-      side: THREE.DoubleSide,
+      side: THREE.FrontSide,
     });
     for (const bx of [-8.8, 0, 8.8]) {
       const cone = new THREE.Mesh(new THREE.ConeGeometry(4.4, 14.5, 24, 1, true), beamMat);

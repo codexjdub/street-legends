@@ -111,7 +111,8 @@ export class StreetHUD {
       return `<button type="button" class="seg-btn ${snap.controlPreset === p ? 'is-active' : ''}" data-preset="${p}">${info.shortName}</button>`;
     }).join('');
 
-    const rck = ROSTER.filter((p) => p.team === 0).slice(0, snap.squadSize);
+    const team0 = ROSTER.filter((p) => p.team === 0);
+    const rck = snap.squadSize === 1 ? [team0[1]] : team0.slice(0, snap.squadSize);
     const squadHTML = rck
       .map(
         (p) => `
@@ -126,7 +127,7 @@ export class StreetHUD {
       <div class="title-overlay">
         <section class="title-panel">
           <div class="brand-lockup">
-            <p class="eyebrow">${snap.squadSize === 2 ? '2-ON-2 JAM × STREET ARCADE' : '3-ON-3 STREET × JAM ARCADE'}</p>
+            <p class="eyebrow">${snap.squadSize === 1 ? '1-ON-1 BLACKTOP SHOWDOWN · V3.0' : snap.squadSize === 2 ? '2-ON-2 JAM × STREET ARCADE · V3.0' : '3-ON-3 STREET LEGENDS · V3.0'}</p>
             <h1 class="game-title">STREET LEGENDS</h1>
           </div>
 
@@ -139,6 +140,7 @@ export class StreetHUD {
             <div class="picker-block">
               <span class="picker-label">SQUAD</span>
               <div class="seg-group">
+                <button type="button" class="seg-btn ${snap.squadSize === 1 ? 'is-active' : ''}" data-squad="1">1V1</button>
                 <button type="button" class="seg-btn ${snap.squadSize === 2 ? 'is-active' : ''}" data-squad="2">2V2 JAM</button>
                 <button type="button" class="seg-btn ${snap.squadSize === 3 ? 'is-active' : ''}" data-squad="3">3V3 STREET</button>
               </div>

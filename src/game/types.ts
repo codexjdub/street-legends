@@ -17,7 +17,7 @@ export const GRAVITY = 21.5;
 export type CourtId = 'arena' | 'rucker' | 'venice' | 'rooftop';
 export type Difficulty = 'rookie' | 'street' | 'legend';
 export type GameMode = 'pickup11' | 'street21';
-export type SquadSize = 2 | 3;
+export type SquadSize = 1 | 2 | 3;
 export type ControlPreset = 'arcade' | 'wasdMouse' | 'compactWasd';
 export type HairStyle = 'afro' | 'cornrows' | 'headband' | 'fade' | 'buzz';
 
